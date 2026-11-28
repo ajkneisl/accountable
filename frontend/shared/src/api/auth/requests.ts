@@ -143,3 +143,58 @@ export function displayAccess(
 ): Promise<DisplayAccessResponse> {
     return request(config, "POST", "/auth/display/access", { token })
 }
+
+/** Where the signed-in user stands with two-factor authentication. */
+export interface MfaStatus {
+    /** Whether they need it: admins do, to moderate. */
+    required: boolean
+    /** Whether they've set it up. */
+    enabled: boolean
+    /** Whether this session entered a code recently enough to moderate. */
+    verified: boolean
+    /** ms epoch when this session's code stops counting, if verified. */
+    verifiedUntil?: number | null
+}
+
+/** A new authenticator app secret, inactive until a code from it is entered. */
+export interface MfaSetup {
+    /** Base32, for typing in by hand. */
+    secret: string
+    /** The `otpauth://` link, for a QR code. */
+    uri: string
+}
+
+/** A code-verified access token for the same session; the refresh token is unchanged. */
+export interface MfaAccess {
+    accessToken: string
+    accessTokenExpiresAt: number
+}
+
+/** GET /api/auth/mfa */
+export function getMfaStatus(config: ApiConfig): Promise<MfaStatus> {
+    return request(config, "GET", "/auth/mfa", undefined, { auth: true })
+}
+
+/** POST /api/auth/mfa/setup — start setting up an authenticator app (admins only). */
+export function setupMfa(
+    config: ApiConfig,
+    currentPassword: string
+): Promise<MfaSetup> {
+    return request(
+        config,
+        "POST",
+        "/auth/mfa/setup",
+        { currentPassword },
+        { auth: true }
+    )
+}
+
+/** POST /api/auth/mfa/enable — confirm setup with a code from the new app. */
+export function enableMfa(config: ApiConfig, code: string): Promise<MfaAccess> {
+    return request(config, "POST", "/auth/mfa/enable", { code }, { auth: true })
+}
+
+/** POST /api/auth/mfa/verify — verify this session with a code. */
+export function verifyMfa(config: ApiConfig, code: string): Promise<MfaAccess> {
+    return request(config, "POST", "/auth/mfa/verify", { code }, { auth: true })
+}

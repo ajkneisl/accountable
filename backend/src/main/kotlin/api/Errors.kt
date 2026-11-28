@@ -23,6 +23,10 @@ data class Error(override val message: String, val statusCode: Int) : Throwable(
         fun unauthorized(message: String): Nothing {
             throw Error(message, 401)
         }
+
+        fun forbidden(message: String): Nothing {
+            throw Error(message, 403)
+        }
     }
 }
 

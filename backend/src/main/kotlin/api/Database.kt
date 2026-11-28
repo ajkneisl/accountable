@@ -99,6 +99,17 @@ fun initDb() {
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS feed_details BOOLEAN NOT NULL DEFAULT TRUE")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_token VARCHAR(128) UNIQUE")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_version BIGINT")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64)")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at BIGINT")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at BIGINT")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolution VARCHAR(16)")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolved_at BIGINT")
+        exec(
+            "ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolved_by UUID " +
+                "REFERENCES users(id) ON DELETE SET NULL"
+        )
         exec("ALTER TABLE competitions ADD COLUMN IF NOT EXISTS icon VARCHAR(32)")
         exec("ALTER TABLE competitions ADD COLUMN IF NOT EXISTS picture_version BIGINT")
         exec("ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaces VARCHAR(128)")

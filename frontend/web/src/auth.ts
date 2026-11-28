@@ -94,6 +94,14 @@ export const tokenStore = {
             tokens.refreshTokenExpiresAt
         )
     },
+    /**
+     * Replace just the access token, keeping the refresh token: a two-factor
+     * code upgrades the session this way. When it expires, the usual refresh
+     * gives an ordinary one back.
+     */
+    setAccess(accessToken: string, expiresAtMs: number) {
+        writeCookie(ACCESS_COOKIE, accessToken, expiresAtMs)
+    },
     clear() {
         clearCookie(ACCESS_COOKIE)
         clearCookie(REFRESH_COOKIE)

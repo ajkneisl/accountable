@@ -9,6 +9,7 @@ import Login from "./features/auth/Login"
 import ForgotPassword from "./features/auth/ForgotPassword"
 import ResetPassword from "./features/auth/ResetPassword"
 import Join from "./features/join/Join"
+import Admin from "./features/admin/Admin"
 import Privacy from "./features/legal/Privacy"
 import Support from "./features/legal/Support"
 import Terms from "./features/legal/Terms"
@@ -29,6 +30,14 @@ function Layout() {
             </div>
         </div>
     )
+}
+
+/** Gates nested routes to admins in their own session; a billboard link never moderates. */
+function RequireAdmin() {
+    const user = useAtomValue(userAtom)
+    if (!user?.isAdmin || isDisplaySession)
+        return <Navigate to="/billboard" replace />
+    return <Outlet />
 }
 
 /** Gates nested routes behind an authenticated session, returning here after sign-in. */
@@ -98,6 +107,9 @@ function App() {
                 <Route path="/join/:code" element={<Join />} />
                 <Route element={<RequireAuth />}>
                     <Route path="/billboard" element={<Billboard />} />
+                    <Route element={<RequireAdmin />}>
+                        <Route path="/admin" element={<Admin />} />
+                    </Route>
                 </Route>
             </Route>
 

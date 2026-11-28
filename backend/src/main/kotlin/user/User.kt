@@ -10,8 +10,13 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNotNull
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNull
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -52,6 +57,21 @@ object Users : Table("users") {
     /** [User.avatarVersion] */
     val avatarVersion = long("avatar_version").nullable()
 
+    /** [User.isAdmin] */
+    val isAdmin = bool("is_admin").default(false)
+
+    /** [User.totpSecret] */
+    val totpSecret = varchar("totp_secret", 64).nullable()
+
+    /** [User.totpEnabledAt] */
+    val totpEnabledAt = long("totp_enabled_at").nullable()
+
+    /** [User.totpLastStep] */
+    val totpLastStep = long("totp_last_step").nullable()
+
+    /** [User.lastActiveAt] */
+    val lastActiveAt = long("last_active_at").nullable()
+
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -68,6 +88,13 @@ object Users : Table("users") {
  * @param feedDetails Whether others see the specifics on their feed cards, or only totals.
  * @param avatarVersion When their profile picture was last set, or null if they have none. Part of
  *   the picture's URL, so a new one is never served from an old cache.
+ * @param isAdmin Whether they can moderate on the website. Only granted by hand in the database.
+ * @param totpSecret Their authenticator app's secret (Base32), set up or still being set up.
+ * @param totpEnabledAt When they confirmed [totpSecret] with a code; null until then. Sessions
+ *   verified before it don't count.
+ * @param totpLastStep The time step of the last code they used, so no code works twice.
+ * @param lastActiveAt When they last used the app or website, to within [Activity]'s interval;
+ *   null if not since this was first tracked.
  */
 @MappedTable(Users::class)
 @Verifiable(UserVerifier::class)
@@ -81,6 +108,11 @@ data class User(
     val color: HabitColor? = null,
     val feedDetails: Boolean = true,
     val avatarVersion: Long? = null,
+    val isAdmin: Boolean = false,
+    val totpSecret: String? = null,
+    val totpEnabledAt: Long? = null,
+    val totpLastStep: Long? = null,
+    val lastActiveAt: Long? = null,
 )
 
 /** Colors a user is given before picking one. Ink is left out: it reads as no color at all. */
@@ -159,6 +191,45 @@ fun setAvatarVersion(id: UUID, version: Long?): Boolean = transaction {
 /** Set whether others see [id]'s feed details. Returns false if the user does not exist. */
 fun updateFeedDetails(id: UUID, enabled: Boolean): Boolean = transaction {
     Users.update({ Users.id eq id }) { it[Users.feedDetails] = enabled } > 0
+}
+
+/** Set [id]'s [username]. Returns false if the user does not exist. */
+fun updateUsername(id: UUID, username: String): Boolean = transaction {
+    Users.update({ Users.id eq id }) { it[Users.username] = username } > 0
+}
+
+/** Start setting up two-factor for [id] with a new [secret]; it's off until [enableTotp]. */
+fun setTotpSecret(id: UUID, secret: String): Boolean = transaction {
+    Users.update({ Users.id eq id }) {
+        it[totpSecret] = secret
+        it[totpEnabledAt] = null
+        it[totpLastStep] = null
+    } > 0
+}
+
+/** Turn on two-factor for [id] at [at], having used the code at [step]. False if it's already on. */
+fun enableTotp(id: UUID, at: Long, step: Long): Boolean = transaction {
+    Users.update({ (Users.id eq id) and Users.totpEnabledAt.isNull() and Users.totpSecret.isNotNull() }) {
+        it[totpEnabledAt] = at
+        it[totpLastStep] = step
+    } > 0
+}
+
+/**
+ * Record that [id] used the code at [step]. False if that code, or a later one, was already used,
+ * so a code can't be replayed. One statement, so two requests can't both use the same code.
+ */
+fun useTotpStep(id: UUID, step: Long): Boolean = transaction {
+    Users.update({
+        (Users.id eq id) and (Users.totpLastStep.isNull() or (Users.totpLastStep less step))
+    }) {
+        it[totpLastStep] = step
+    } > 0
+}
+
+/** The email of every admin, to tell about new reports. */
+fun findAdminEmails(): List<String> = transaction {
+    Users.select(Users.email).where { Users.isAdmin eq true }.map { it[Users.email] }
 }
 
 /** Set [id]'s [email]. Returns false if the user does not exist. */

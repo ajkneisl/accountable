@@ -147,8 +147,8 @@ private suspend fun RoutingCall.receivePicture(): ByteArray {
     return picture ?: Error.text("missing picture")
 }
 
-/** Every cached view that shows [userID]'s picture. */
-private suspend fun invalidateViewsOf(userID: UUID) {
+/** Every cached view that shows [userID]'s picture or name. */
+internal suspend fun invalidateViewsOf(userID: UUID) {
     competitionsFor(userID).forEach { Cache.invalidateCompetition(it.id) }
     Cache.invalidateUser(userID)
 }

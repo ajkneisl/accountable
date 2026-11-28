@@ -19,6 +19,7 @@ import user.ImageKind
 import user.Images
 import user.User
 import user.Users
+import user.findAdminEmails
 import user.findUserByID
 
 /** What about a person is being reported. */
@@ -28,6 +29,18 @@ enum class ReportReason {
 
     /** Their username. */
     USERNAME,
+}
+
+/** What a moderator did about a report. */
+enum class ReportResolution {
+    /** Nothing was wrong. */
+    DISMISSED,
+
+    /** The reported profile picture was taken down. */
+    PICTURE_REMOVED,
+
+    /** The reported username was replaced with a generated one. */
+    USERNAME_RESET,
 }
 
 /**
@@ -50,6 +63,14 @@ object UserReports : Table("user_reports") {
     /** Anything the reporter added. */
     val details = varchar("details", MAX_DETAILS).nullable()
     val createdAt = long("created_at")
+
+    /** What a moderator did about it, or null while it's open. */
+    val resolution = enumerationByName("resolution", 16, ReportResolution::class).nullable()
+    val resolvedAt = long("resolved_at").nullable()
+
+    /** The moderator who resolved it; null if open, or if they've since deleted their account. */
+    val resolvedBy =
+        uuid("resolved_by").references(Users.id, onDelete = ReferenceOption.SET_NULL).nullable()
 
     override val primaryKey = PrimaryKey(id)
 }
@@ -144,7 +165,7 @@ private suspend fun keepReportedPicture(reportID: UUID, userID: UUID) {
     }
 }
 
-/** Email `REPORTS_EMAIL` about a new report; with none set, it's only logged. */
+/** Email every admin, and `REPORTS_EMAIL` if it's set, about a new report. With neither, it's only logged. */
 private fun notifyModerators(
     reportID: UUID,
     reporterID: UUID,
@@ -161,6 +182,8 @@ private fun notifyModerators(
     val lines = buildList {
         add("${reported.username} (${reported.id}) was reported for their $what.")
         add("")
+        add("Review it: $webUrl/admin")
+        add("")
         add("Report: $reportID")
         add("Reported by: $reporterID")
         if (reason == ReportReason.AVATAR) {
@@ -174,10 +197,13 @@ private fun notifyModerators(
     }
     val text = lines.joinToString("\n")
 
-    val to = System.getenv("REPORTS_EMAIL")?.takeIf { it.isNotBlank() }
-    if (to == null) {
-        log.warn("REPORTS_EMAIL isn't set, so this report is only logged:\n{}", text)
+    val recipients =
+        (findAdminEmails() + listOfNotNull(System.getenv("REPORTS_EMAIL")?.takeIf { it.isNotBlank() }))
+            .map { it.trim() }
+            .distinctBy { it.lowercase() }
+    if (recipients.isEmpty()) {
+        log.warn("There are no admins and REPORTS_EMAIL isn't set, so this report is only logged:\n{}", text)
         return
     }
-    Mail.sendLater(Email(to, "Report: ${reported.username}'s $what", text))
+    recipients.forEach { Mail.sendLater(Email(it, "Report: ${reported.username}'s $what", text)) }
 }

@@ -18,6 +18,8 @@ export interface SelfResponse extends User {
     feedDetails: boolean
     /** For their profile picture's URL ({@link avatarUrl}); absent if they have none. */
     avatarVersion?: number | null
+    /** Whether they can moderate on the website. */
+    isAdmin?: boolean
 }
 
 /**

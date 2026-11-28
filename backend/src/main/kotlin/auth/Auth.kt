@@ -131,6 +131,11 @@ object Auth {
     /** Permanently delete [userID] and all of its data after checking [currentPassword]. */
     fun deleteAccount(userID: UUID, currentPassword: String) {
         requirePassword(userID, currentPassword)
+        purgeAccount(userID)
+    }
+
+    /** Delete [userID], everything it owns, and its picture, without asking for a password. */
+    fun purgeAccount(userID: UUID) {
         deleteUser(userID)
         // The account is gone either way; a picture left behind is only orphaned.
         runCatching { Images.storage.delete(ImageKind.AVATAR, userID) }
@@ -141,7 +146,7 @@ object Auth {
      * Load [userID] and check [password] against it. A wrong password is a 400 rather than a 401 so
      * clients don't mistake it for an expired session.
      */
-    private fun requirePassword(userID: UUID, password: String): User {
+    internal fun requirePassword(userID: UUID, password: String): User {
         val user = findUserByID(userID) ?: Error.notFound("user")
         val ok = BCrypt.verifyer().verify(password.toCharArray(), user.password).verified
         if (!ok) Error.text("current password is incorrect")

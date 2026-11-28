@@ -22,10 +22,12 @@ export interface ApiConfig {
  *
  * @param auth If the endpoint is authorized.
  * @param expectJson If the response is expected to be JSON.
+ * @param expectBlob If the response is binary (an image), resolved as a Blob.
  */
 export interface RequestOptions {
     auth?: boolean
     expectJson?: boolean
+    expectBlob?: boolean
 }
 
 /**
@@ -82,6 +84,7 @@ export async function request<T>(
         throw new ApiError(res.status, messages)
     }
 
+    if (opts.expectBlob) return (await res.blob()) as T
     if (opts.expectJson === false) return undefined as T
     return (await res.json()) as T
 }

@@ -30,6 +30,14 @@ object JwtConfig {
     /** [SCOPE_CLAIM] of the Screen Time extension's token: it may only import screen time. */
     const val SCREEN_TIME_SCOPE = "screen_time"
 
+    /** Claim on a session's token saying when its owner entered a two-factor code (ms epoch). Only
+     * tokens with it can moderate; see [Mfa]. */
+    const val MFA_CLAIM = "mfa_at"
+
+    /** How long a code-verified token lasts. After it, a refresh gives an ordinary token and a
+     * moderator enters a new code. */
+    const val MFA_TOKEN_TTL_MS: Long = 12L * 60 * 60 * 1000
+
     /** The one request a [SCREEN_TIME_SCOPE] token is accepted on, as a POST. */
     const val SCREEN_TIME_IMPORT_PATH = "/api/integrations/screen_time/import"
 
@@ -48,6 +56,10 @@ object JwtConfig {
     fun issueAccessToken(userId: UUID, username: String): String =
         issue(userId, username, ACCESS_TOKEN_TTL_MS, scope = null)
 
+    /** An access token for a session whose owner entered a two-factor code at [verifiedAt]. */
+    fun issueMfaAccessToken(userId: UUID, username: String, verifiedAt: Long): String =
+        issue(userId, username, MFA_TOKEN_TTL_MS, scope = null, verifiedAt = verifiedAt, now = verifiedAt)
+
     /** An access token for a billboard display, which the server only accepts on GET requests. */
     fun issueDisplayToken(userId: UUID, username: String): String =
         issue(userId, username, DISPLAY_TOKEN_TTL_MS, DISPLAY_SCOPE)
@@ -57,14 +69,21 @@ object JwtConfig {
     fun issueScreenTimeToken(userId: UUID, username: String): String =
         issue(userId, username, SCREEN_TIME_TOKEN_TTL_MS, SCREEN_TIME_SCOPE)
 
-    private fun issue(userId: UUID, username: String, ttlMs: Long, scope: String?): String {
-        val now = System.currentTimeMillis()
+    private fun issue(
+        userId: UUID,
+        username: String,
+        ttlMs: Long,
+        scope: String?,
+        verifiedAt: Long? = null,
+        now: Long = System.currentTimeMillis(),
+    ): String {
         return JWT.create()
             .withIssuer(ISSUER)
             .withAudience(AUDIENCE)
             .withSubject(userId.toString())
             .withClaim("username", username)
             .apply { if (scope != null) withClaim(SCOPE_CLAIM, scope) }
+            .apply { if (verifiedAt != null) withClaim(MFA_CLAIM, verifiedAt) }
             .withIssuedAt(Date(now))
             .withExpiresAt(Date(now + ttlMs))
             .sign(algorithm)

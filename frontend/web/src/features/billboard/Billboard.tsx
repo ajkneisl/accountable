@@ -107,6 +107,11 @@ export default function Billboard() {
             <header className="flex items-center justify-between py-6">
                 <LogoLink />
                 <div className="flex items-center gap-3 text-[13px]">
+                    {user?.isAdmin && !isDisplaySession && (
+                        <Link to="/admin" className="btn btn-line btn-sm">
+                            Admin
+                        </Link>
+                    )}
                     <span className="text-ink-3">{user?.username}</span>
                     <CopyLinkButton />
                     <ThemeButton theme={theme} />

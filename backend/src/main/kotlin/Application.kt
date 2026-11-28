@@ -3,6 +3,7 @@ import api.MultiError
 import api.initDb
 import auth.JwtConfig
 import auth.authRoutes
+import auth.mfaRoutes
 import dev.hayden.KHealth
 import features.competition.competitionRoutes
 import features.dashboard.dashboardRoutes
@@ -42,9 +43,12 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import features.feed.feedRoutes
+import features.moderation.adminRoutes
 import features.moderation.reportRoutes
 import notifications.NotificationWorker
 import notifications.notificationRoutes
+import java.util.UUID
+import user.Activity
 import user.avatarRoutes
 import user.userRoutes
 
@@ -107,7 +111,18 @@ fun Application.configureModule() {
                                 request.path() == JwtConfig.SCREEN_TIME_IMPORT_PATH
                         else -> false
                     }
-                if (allowed && !payload.subject.isNullOrBlank()) JWTPrincipal(payload) else null
+                if (allowed && !payload.subject.isNullOrBlank()) {
+                    // Only a person's own session counts as them being active: a billboard polls
+                    // on its own, and the Screen Time extension posts in the background.
+                    if (payload.getClaim(JwtConfig.SCOPE_CLAIM).asString() == null) {
+                        runCatching { UUID.fromString(payload.subject) }.getOrNull()?.let {
+                            Activity.touch(it)
+                        }
+                    }
+                    JWTPrincipal(payload)
+                } else {
+                    null
+                }
             }
         }
     }
@@ -169,6 +184,7 @@ fun Application.configureModule() {
             }
 
             authRoutes()
+            mfaRoutes()
             userRoutes()
             avatarRoutes()
             integrationRoutes()
@@ -179,6 +195,7 @@ fun Application.configureModule() {
             dashboardRoutes()
             feedRoutes()
             reportRoutes()
+            adminRoutes()
             notificationRoutes()
         }
     }
