@@ -53,6 +53,7 @@ import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.upsert
 import user.Users
 import user.createUser
@@ -172,6 +173,10 @@ class NotificationTest {
     fun `streak risk names the streaks that end tonight`() = runBlocking {
         val user = newUser()
         upsertGoal(user, "apple_steps", "steps", GoalPeriod.DAILY, 10_000)
+        // upsertGoal stamps the real clock; the streak only counts days since the goal was made.
+        transaction {
+            Goals.update({ Goals.userID eq user }) { it[Goals.createdAt] = now - 30 * MS_PER_DAY }
+        }
         (-3..-1).forEach { seedSteps(user, it, 12_000) }
         seedSteps(user, 0, 4_000)
         val habit = createHabit(user, "Read", HabitColor.LIME)

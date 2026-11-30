@@ -12,6 +12,7 @@ import features.goals.sumInRange
 import features.goals.sumMetric
 import features.goals.upsertGoal
 import features.streak.DayStatus
+import features.streak.currentStreak
 import features.goals.dayMask
 import features.streak.streakFor
 import features.streak.streakHistory
@@ -28,6 +29,7 @@ import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.update
 import user.Users
 import user.createUser
 import kotlin.test.BeforeTest
@@ -96,6 +98,11 @@ class StreakTest {
             it[date] = dayStart(offset)
             it[ScreenTimeTable.minutes] = minutes
         }
+    }
+
+    /** Move every goal of [userID] to [createdAt]: [upsertGoal] stamps the real clock, not [now]. */
+    private fun backdateGoals(userID: UUID, createdAt: Long = dayStart(-30)) = transaction {
+        Goals.update({ Goals.userID eq userID }) { it[Goals.createdAt] = createdAt }
     }
 
     private fun dailyScreenTimeLimit(userID: UUID, target: Long) =
@@ -248,6 +255,41 @@ class StreakTest {
         assertEquals(6, streak)
     }
 
+    // --- currentStreak: goal creation ---
+
+    @Test
+    fun `currentStreak starts on the day the goal was made`() = runBlocking {
+        val user = newUser()
+        for (offset in 0 downTo -9) seedGithub(user, offset, 1)
+        // Made partway through day -2: that day counts, nothing before it does.
+        val goal = Goal(user, "github", "commits", GoalPeriod.DAILY, 1, dayStart(-2) + 3_600_000)
+        assertEquals(3, currentStreak(user, listOf(goal), now))
+    }
+
+    @Test
+    fun `currentStreak for a goal made today counts today once it passes`() = runBlocking {
+        val user = newUser()
+        for (offset in -1 downTo -5) seedGithub(user, offset, 1)
+        val goal = Goal(user, "github", "commits", GoalPeriod.DAILY, 1, now)
+        assertEquals(0, currentStreak(user, listOf(goal), now))
+        seedGithub(user, 0, 1)
+        assertEquals(1, currentStreak(user, listOf(goal), now))
+    }
+
+    @Test
+    fun `a newer goal doesn't cut short the run of an older one`() = runBlocking {
+        val user = newUser()
+        for (offset in 0 downTo -9) seedGithub(user, offset, 1)
+        for (offset in 0 downTo -1) seedLeetEasy(user, offset, 1)
+        val goals =
+            listOf(
+                Goal(user, "github", "commits", GoalPeriod.DAILY, 1, dayStart(-5)),
+                // Made yesterday; it would miss every day before that, having no problems solved.
+                Goal(user, "leetcode", "easy", GoalPeriod.DAILY, 1, dayStart(-1)),
+            )
+        assertEquals(6, currentStreak(user, goals, now))
+    }
+
     // --- streakFor: required days ---
     // `now` is a Wednesday, so offsets 0, -2, -5, -7 are Wed, Mon, Fri, Wed.
 
@@ -286,6 +328,7 @@ class StreakTest {
     fun `streakHistory marks days with nothing due as NONE`() = runBlocking {
         val user = newUser()
         upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1, requiredDays = dayMask(listOf(0)))
+        backdateGoals(user)
         seedGithub(user, -2, 1)
         assertEquals(
             listOf(DayStatus.ON, DayStatus.NONE, DayStatus.NONE),
@@ -331,6 +374,7 @@ class StreakTest {
     fun `streakHistory reports per-day status oldest first with today as TODAY`() = runBlocking {
         val user = newUser()
         runBlocking { upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1) }
+        backdateGoals(user)
         seedGithub(user, 0, 1)
         seedGithub(user, -1, 1)
         seedGithub(user, -2, 1)
@@ -345,6 +389,18 @@ class StreakTest {
                 DayStatus.TODAY,
             ),
             history,
+        )
+    }
+
+    @Test
+    fun `streakHistory shows nothing before the goal was made`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1)
+        backdateGoals(user, createdAt = dayStart(-1) + 3_600_000)
+        for (offset in 0 downTo -4) seedGithub(user, offset, 1)
+        assertEquals(
+            listOf(DayStatus.NONE, DayStatus.NONE, DayStatus.NONE, DayStatus.ON, DayStatus.TODAY),
+            streakHistory(user, days = 5, now = now),
         )
     }
 

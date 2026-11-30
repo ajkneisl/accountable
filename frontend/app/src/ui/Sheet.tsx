@@ -5,9 +5,13 @@
 // behind it and handles swipe-to-dismiss. The primary action sits at the end of
 // the scrolling body rather than pinned to the bottom, so the keyboard can't
 // cover it; the scroll view insets itself for the keyboard.
+//
+// Android ignores pageSheet and shows the modal full screen, edge to edge, so
+// the content draws under the status and navigation bars; pad for them there.
 
 import { type ReactNode } from "react"
-import { Modal, Pressable, ScrollView, Text, View } from "react-native"
+import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "./primitives"
 
 export interface SheetAction {
@@ -34,15 +38,22 @@ export function Sheet({
     footer?: ReactNode
     children: ReactNode
 }) {
+    const insets = useSafeAreaInsets()
+    const android = Platform.OS === "android"
+
     return (
         <Modal
             visible
             animationType="slide"
             presentationStyle="pageSheet"
+            statusBarTranslucent
             onRequestClose={onClose}
         >
             <View className="flex-1 bg-bg">
-                <View className="flex-row justify-end px-5 pt-4">
+                <View
+                    className="flex-row justify-end px-5 pt-4"
+                    style={android ? { paddingTop: insets.top + 16 } : undefined}
+                >
                     <Pressable
                         onPress={onClose}
                         accessibilityRole="button"
@@ -58,6 +69,9 @@ export function Sheet({
 
                 <ScrollView
                     contentContainerClassName="gap-6 px-5 pb-10 pt-1"
+                    contentContainerStyle={
+                        android ? { paddingBottom: insets.bottom + 40 } : undefined
+                    }
                     keyboardShouldPersistTaps="handled"
                     automaticallyAdjustKeyboardInsets
                 >

@@ -25,7 +25,7 @@ import features.habits.checkinsFor
 import features.habits.habitStreak
 import features.habits.isDueOn
 import features.habits.habitsFor
-import features.streak.streakFor
+import features.streak.currentStreak
 import integrations.ImportedWorkout
 import integrations.api.startOfDay
 import java.time.Instant
@@ -104,7 +104,7 @@ suspend fun streakRisk(userID: UUID, now: Long): Push? {
         val unmet = daily.filterNot { it.isMet(progressFor(userID, it, now)) }
         val fixable = unmet.isNotEmpty() && unmet.all(::fixableToday)
         // Today is unfinished, so this is the run ending yesterday.
-        val streak = if (fixable) streakFor(userID, goals, now) else 0
+        val streak = if (fixable) currentStreak(userID, goals, now) else 0
         if (streak >= MIN_STREAK) {
             val missing = unmet.map { left(it, it.target - progressFor(userID, it, now), today = true) }
             lines += "Your $streak-day goal streak ends at midnight: ${listed(missing)} to go."

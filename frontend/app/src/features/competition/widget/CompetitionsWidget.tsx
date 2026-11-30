@@ -9,14 +9,18 @@
 // beyond @expo/ui, no module-level constants or helpers, no hooks. Everything it
 // needs (including the ranking) arrives through props.
 
-import { HStack, Spacer, Text, VStack } from "@expo/ui/swift-ui"
+import { HStack, Image, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui"
 import {
     background,
+    clipShape,
     containerBackground,
     font,
     foregroundStyle,
     frame,
     lineLimit,
+    offset,
+    padding,
+    resizable,
     shapes,
     widgetURL
 } from "@expo/ui/swift-ui/modifiers"
@@ -28,6 +32,11 @@ export interface CompetitionsWidgetMember {
     color: string
     /** Text that reads on [color], for their rank number. */
     onColor: string
+    /**
+     * Their profile picture, saved where the widget can read it (see
+     * widgets/photos.ts); null if they have none or it couldn't be saved.
+     */
+    photo?: string | null
     goalsHit: number
     streak: number
     me: boolean
@@ -109,23 +118,64 @@ const CompetitionsWidget = (
     const mono = (size: number, weight: "medium" | "bold" = "medium") =>
         font({ size, weight, design: "monospaced" })
 
-    // The rank number in the member's own color, as on the competition board.
+    // As on the competition board: the rank in the member's own color, or
+    // with a profile picture, the picture ringed in it and the rank on a small
+    // badge at its corner, ringed in the widget's background.
     const rankBadge = (
         rank: number,
         member: CompetitionsWidgetMember,
         size: number
-    ) => (
-        <Text
-            modifiers={[
-                font({ size: size * 0.55, weight: "bold" }),
-                foregroundStyle(member.onColor),
-                frame({ width: size, height: size }),
-                background(member.color, shapes.circle())
-            ]}
-        >
-            {`${rank}`}
-        </Text>
-    )
+    ) => {
+        if (!member.photo)
+            return (
+                <Text
+                    modifiers={[
+                        font({ size: size * 0.55, weight: "bold" }),
+                        foregroundStyle(member.onColor),
+                        frame({ width: size, height: size }),
+                        background(member.color, shapes.circle())
+                    ]}
+                >
+                    {`${rank}`}
+                </Text>
+            )
+        // The app's proportions: a 2pt ring and an 18pt badge on 32pt.
+        const ring = Math.max(1.5, size / 16)
+        const corner = Math.max(12, Math.round(size * 0.56))
+        return (
+            <ZStack alignment="bottomTrailing">
+                <Image
+                    uiImage={member.photo}
+                    modifiers={[
+                        resizable(),
+                        frame({
+                            width: size - 2 * ring,
+                            height: size - 2 * ring
+                        }),
+                        clipShape("circle"),
+                        padding({ all: ring }),
+                        background(member.color, shapes.circle())
+                    ]}
+                />
+                <Text
+                    modifiers={[
+                        font({
+                            size: Math.round(corner * 0.58),
+                            weight: "bold"
+                        }),
+                        foregroundStyle(member.onColor),
+                        frame({ minWidth: corner, minHeight: corner }),
+                        background(member.color, shapes.capsule()),
+                        padding({ all: ring }),
+                        background(bg, shapes.capsule()),
+                        offset({ x: corner * 0.28, y: corner * 0.22 })
+                    ]}
+                >
+                    {`${rank}`}
+                </Text>
+            </ZStack>
+        )
+    }
 
     const header = (
         <HStack spacing={6}>

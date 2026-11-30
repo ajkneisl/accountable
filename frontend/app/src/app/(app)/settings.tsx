@@ -3,7 +3,15 @@
 // zone, app info, sign out, delete) and Integrations (data sources).
 
 import { type ReactNode, useEffect, useState } from "react"
-import { AppState, Linking, Pressable, Switch, Text, View } from "react-native"
+import {
+    AppState,
+    Linking,
+    Platform,
+    Pressable,
+    Switch,
+    Text,
+    View
+} from "react-native"
 import { router, useLocalSearchParams } from "expo-router"
 import Constants from "expo-constants"
 import { useSharedValue, withTiming } from "react-native-reanimated"
@@ -191,7 +199,7 @@ function NotificationsSection() {
         if (!pushSupported) return
         const check = () => void pushPermission().then(setPermission)
         check()
-        // Coming back from iOS Settings may have changed it.
+        // Coming back from the phone's settings may have changed it.
         const sub = AppState.addEventListener("change", (state) => {
             if (state === "active") check()
         })
@@ -208,7 +216,8 @@ function NotificationsSection() {
     if (!pushSupported || permission === null) return null
 
     async function turnOn() {
-        // iOS only asks once; after a "no" it's a switch in Settings.
+        // Once the prompt can't be shown again it's a switch in the phone's
+        // settings (iOS asks once, Android up to twice).
         if (permission === "denied") {
             void Linking.openSettings()
             return
@@ -263,7 +272,11 @@ function NotificationsSection() {
                 <View className="gap-3 py-3.5">
                     <Text className="text-[15px] leading-[21px] text-ink">
                         {permission === "denied"
-                            ? "Notifications are off for Beacc in iOS Settings."
+                            ? `Notifications are off for Beacc in ${
+                                  Platform.OS === "android"
+                                      ? "Android settings"
+                                      : "iOS Settings"
+                              }.`
                             : "Get an evening check-in on your goals, a heads-up before a streak ends, and weekly competition results."}
                     </Text>
                     <Button

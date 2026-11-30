@@ -4,7 +4,8 @@
 // timeline: the standings now, plus the same totals re-scored at each coming
 // midnight (the on-pace bar rises through the week, and a daily goal not hit
 // by then counts as missed) and an all-reset entry at the next Monday. That way the widget stays honest when the app isn't opened,
-// until the next sync replaces the timeline.
+// until the next sync replaces the timeline. Members' profile pictures are
+// saved where the widget can read them (see widgets/photos.ts).
 
 import {
     type ApiConfig,
@@ -14,6 +15,7 @@ import {
     getCompetition,
     getCompetitionWeek
 } from "@shared/index"
+import { clearWidgetPhotos, saveWidgetPhotos } from "../../widgets/photos"
 import { buildColorMap, onMemberFill } from "../colors"
 import { computeStandings } from "../standings"
 import type {
@@ -30,11 +32,15 @@ type Loaded = {
     week: CompetitionWeek
 }
 
-/** Widget props for [loaded], scored as of [now]. */
+/**
+ * Widget props for [loaded], scored as of [now], with [photos] (user ID → saved
+ * picture) for those who have one.
+ */
 function propsFor(
     loaded: Loaded[],
     meID: string | undefined,
-    now: number
+    now: number,
+    photos: Record<string, string>
 ): CompetitionsWidgetProps {
     return {
         competitions: loaded.map(
@@ -54,6 +60,7 @@ function propsFor(
                         username: s.username,
                         color: s.color,
                         onColor: onMemberFill(s.color),
+                        photo: photos[s.userID] ?? null,
                         goalsHit: s.goalsHit,
                         streak: s.streak,
                         me: s.userID === meID
@@ -115,6 +122,12 @@ export async function syncCompetitionsWidget(
     if (results.length > 0 && results.every((r) => r === null)) return
     const loaded = results.filter((r): r is Loaded => r !== null)
 
+    const photos = await saveWidgetPhotos(
+        api,
+        loaded.flatMap((l) => l.detail.members)
+    )
+    if (gen !== generation) return
+
     const now = new Date()
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const day = (ahead: number) =>
@@ -127,14 +140,14 @@ export async function syncCompetitionsWidget(
     const toMonday = (8 - now.getDay()) % 7 || 7
 
     const entries = [
-        { date: now, props: propsFor(loaded, meID, now.getTime()) }
+        { date: now, props: propsFor(loaded, meID, now.getTime(), photos) }
     ]
     for (let ahead = 1; ahead < toMonday; ahead++) {
         // Score at midday: the board reads the weekday in UTC.
         const noon = day(ahead).getTime() + 12 * 3_600_000
         entries.push({
             date: day(ahead),
-            props: propsFor(loaded, meID, noon)
+            props: propsFor(loaded, meID, noon, photos)
         })
     }
     const monday = day(toMonday)
@@ -143,7 +156,8 @@ export async function syncCompetitionsWidget(
         props: propsFor(
             loaded.map((l) => ({ ...l, week: emptied(l.week) })),
             meID,
-            monday.getTime() + 12 * 3_600_000
+            monday.getTime() + 12 * 3_600_000,
+            photos
         )
     })
 
@@ -153,4 +167,5 @@ export async function syncCompetitionsWidget(
 export function clearCompetitionsWidget(): void {
     generation++
     update([{ date: new Date(), props: { competitions: [], signedOut: true } }])
+    clearWidgetPhotos()
 }

@@ -3,7 +3,13 @@
 // flat card look.
 
 import { useState } from "react"
-import { Pressable, Text, useWindowDimensions, View } from "react-native"
+import {
+    Platform,
+    Pressable,
+    Text,
+    useWindowDimensions,
+    View
+} from "react-native"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import Animated, {
     type SharedValue,
@@ -24,8 +30,14 @@ const MAX_WIDTH = 420
 const PADDING = 4
 const PILL_HEIGHT = TAB_BAR_HEIGHT - PADDING * 2
 
-/** Distance from the screen's bottom edge, given its bottom safe-area inset. */
+/**
+ * Distance from the screen's bottom edge, given its bottom safe-area inset.
+ * iOS tucks the bar partway into the inset, since the home indicator is a thin
+ * line with room around it. Android's gesture handle and button bar fill the
+ * whole inset, so there the bar sits fully above it.
+ */
 export function tabBarBottom(bottomInset: number): number {
+    if (Platform.OS === "android") return bottomInset + 8
     return Math.max(bottomInset - 12, 12)
 }
 

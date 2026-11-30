@@ -28,11 +28,14 @@ export const pushSupported = Platform.OS === "ios" || Platform.OS === "android"
  */
 const ANDROID_CHANNEL_ID = "default"
 
-if (Platform.OS === "android")
-    void Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
-        name: "Beacc",
-        importance: Notifications.AndroidImportance.HIGH
-    }).catch(() => {})
+/** Settles once the Android channel exists; it has to before asking for a token. */
+const channelReady: Promise<unknown> =
+    Platform.OS === "android"
+        ? Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+              name: "Beacc",
+              importance: Notifications.AndroidImportance.HIGH
+          }).catch(() => {})
+        : Promise.resolve()
 
 // Show a push that arrives while the app is open, too.
 Notifications.setNotificationHandler({
@@ -46,12 +49,24 @@ Notifications.setNotificationHandler({
 
 export async function pushPermission(): Promise<PushPermission> {
     if (!pushSupported) return "denied"
-    return (await Notifications.getPermissionsAsync()).status
+    const { status, canAskAgain, granted } =
+        await Notifications.getPermissionsAsync()
+    // On Android 13+ expo-notifications says "denied" whenever notifications
+    // are off, which includes before anyone's been asked. If the prompt can
+    // still be shown (never asked, or turned down only once), it's not settled.
+    if (
+        Platform.OS === "android" &&
+        status === "denied" &&
+        canAskAgain &&
+        !granted
+    )
+        return "undetermined"
+    return status
 }
 
 /**
  * Register this device with the server. With [ask], shows the permission
- * prompt if it hasn't been answered yet (iOS only ever shows it once).
+ * prompt if it can still be shown (iOS asks once, Android up to twice).
  * Resolves whether pushes are on. Re-registering is harmless, and keeps the
  * server's token current if iOS has issued a new one.
  */
@@ -65,6 +80,7 @@ export async function enablePushes(
         status = (await Notifications.requestPermissionsAsync()).status
     if (status !== "granted") return false
 
+    await channelReady
     let token: string
     try {
         token = (await Notifications.getDevicePushTokenAsync()).data

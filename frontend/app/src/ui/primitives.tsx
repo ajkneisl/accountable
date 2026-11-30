@@ -62,6 +62,11 @@ export function Eyebrow({
     )
 }
 
+// Headline tracking, as a fraction of the font size. The web's -0.035em is
+// tuned for San Francisco; Roboto's wider bold "t" crossbars collide at that
+// (the "tt" in "Settings"), so Android tightens only slightly.
+const DISPLAY_TRACKING = Platform.OS === "android" ? -0.01 : -0.035
+
 /** Large tracking-tight headline. Mirrors `.display`. */
 export function Display({
     children,
@@ -77,7 +82,7 @@ export function Display({
             style={{
                 fontSize: size,
                 lineHeight: size * 1.05,
-                letterSpacing: size * -0.035
+                letterSpacing: size * DISPLAY_TRACKING
             }}
             className={`font-bold text-ink ${className}`}
         >

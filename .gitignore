@@ -15,3 +15,5 @@ frontend/**/.expo
 frontend/web/node_modules/.tmp
 
 docker-compose.yml
+
+.mcp.json

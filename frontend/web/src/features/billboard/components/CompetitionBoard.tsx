@@ -30,17 +30,80 @@ import {
     onMemberFill,
     paceTarget
 } from "../standings"
+import { Avatar } from "./Avatar"
 import { Badge, PaceTick } from "./primitives"
 
 /**
- * One member's row on a ranking: their rank in their own color, their name
- * with a value at the right, and a second line underneath for whatever the
- * ranking measures them by.
+ * A ranked member's badge, as on the app's competition pages: their rank in
+ * their own color, or with a profile picture, the picture ringed in it and the
+ * rank on a small badge at its corner.
+ */
+function RankBadge({
+    rank,
+    color,
+    userID,
+    username,
+    avatarVersion,
+    isMe
+}: {
+    rank: number
+    color: string
+    userID: string
+    username: string
+    avatarVersion?: number | null
+    isMe: boolean
+}) {
+    if (avatarVersion == null)
+        return (
+            <div
+                className="flex h-[2.2em] w-[2.2em] shrink-0 items-center justify-center rounded-full font-bold"
+                style={{ background: color, color: onMemberFill(color) }}
+            >
+                {rank}
+            </div>
+        )
+    return (
+        <span className="relative shrink-0">
+            <Avatar
+                userID={userID}
+                username={username}
+                avatarVersion={avatarVersion}
+                color={color}
+                size={2.2}
+                ring={0.14}
+            />
+            {/* Ringed in the row's background, so it reads on the picture. */}
+            <span
+                className="absolute grid place-items-center rounded-full px-[0.1em] font-bold leading-none"
+                style={{
+                    right: "-0.34em",
+                    bottom: "-0.28em",
+                    minWidth: "1.24em",
+                    height: "1.24em",
+                    background: color,
+                    color: onMemberFill(color),
+                    boxShadow: `0 0 0 0.14em ${
+                        isMe ? "var(--bg-sunken)" : "var(--bg-card)"
+                    }`
+                }}
+            >
+                <span className="text-[0.7em]">{rank}</span>
+            </span>
+        </span>
+    )
+}
+
+/**
+ * One member's row on a ranking: their {@link RankBadge}, their name with a
+ * value at the right, and a second line underneath for whatever the ranking
+ * measures them by.
  */
 function MemberRow({
     rank,
     color,
+    userID,
     username,
+    avatarVersion,
     isMe,
     divided,
     value,
@@ -48,7 +111,9 @@ function MemberRow({
 }: {
     rank: number
     color: string
+    userID: string
     username: string
+    avatarVersion?: number | null
     isMe: boolean
     /** Rules the row off from the one above it. */
     divided: boolean
@@ -61,12 +126,14 @@ function MemberRow({
                 divided ? "border-t border-line-2" : ""
             } ${isMe ? "bg-bg-sunken" : ""}`}
         >
-            <div
-                className="flex h-[2.2em] w-[2.2em] shrink-0 items-center justify-center rounded-full font-bold"
-                style={{ background: color, color: onMemberFill(color) }}
-            >
-                {rank}
-            </div>
+            <RankBadge
+                rank={rank}
+                color={color}
+                userID={userID}
+                username={username}
+                avatarVersion={avatarVersion}
+                isMe={isMe}
+            />
             <div className="flex min-w-0 flex-1 flex-col gap-[0.45em]">
                 <div className="flex items-center gap-[0.6em]">
                     <span className="truncate text-[1.1em] font-semibold">
@@ -101,7 +168,9 @@ function Standings({
                     key={s.userID}
                     rank={i + 1}
                     color={s.color}
+                    userID={s.userID}
                     username={s.username}
+                    avatarVersion={s.avatarVersion}
                     isMe={s.userID === meID}
                     divided={i > 0}
                     value={
@@ -159,22 +228,16 @@ function TopPlace({
     isMe: boolean
 }) {
     const first = rank === 1
-    const size = first ? "4.6em" : "3.4em"
     return (
         <div className="flex min-w-0 max-w-[11em] flex-1 flex-col items-center">
-            <div
-                className="flex shrink-0 items-center justify-center rounded-full font-bold leading-none"
-                style={{
-                    width: size,
-                    height: size,
-                    background: color,
-                    color: onMemberFill(color)
-                }}
-            >
-                <span className={first ? "text-[1.9em]" : "text-[1.4em]"}>
-                    {(entry.username[0] ?? "?").toUpperCase()}
-                </span>
-            </div>
+            <Avatar
+                userID={entry.userID}
+                username={entry.username}
+                avatarVersion={entry.avatarVersion}
+                color={color}
+                size={first ? 4.6 : 3.4}
+                ring={first ? 0.16 : 0.11}
+            />
             {/* Ringed in the card's color, so it reads against the circle. */}
             <span className="mt-[-0.95em] rounded-full border-[0.2em] border-bg-card bg-ink px-[0.7em] py-[0.15em] text-[0.7em] font-bold text-bg-card">
                 {ORDINAL[rank] ?? rank}
@@ -254,7 +317,9 @@ function Leaderboard({
                         key={m.userID}
                         rank={rankOf(m)}
                         color={color}
+                        userID={m.userID}
                         username={m.username}
+                        avatarVersion={m.avatarVersion}
                         isMe={isMe}
                         // The first row is ruled off from the top three above it.
                         divided={i > 0 || placed.length > 0}

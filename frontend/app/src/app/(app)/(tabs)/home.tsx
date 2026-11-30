@@ -146,8 +146,6 @@ export default function Home() {
                 <TodayCard goals={allGoals} streak={data.streak} />
             )}
 
-            {competing && <FeedIntroCard />}
-
             {loadedOnce.current && !fresh && !competing && <InviteCard />}
 
             {(posts.length > 0 ||
@@ -174,7 +172,11 @@ export default function Home() {
             {feed.posts !== null &&
                 !feed.error &&
                 posts.length === 0 &&
-                competing && <EmptyState framed title="No updates yet" />}
+                competing && (
+                    <FeedIntroCard
+                        fallback={<EmptyState framed title="No updates yet" />}
+                    />
+                )}
 
             {posts.map((post) => (
                 <FeedCard

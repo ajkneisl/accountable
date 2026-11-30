@@ -10,6 +10,9 @@
 
 import {
     FlexWidget,
+    ImageWidget,
+    type ImageWidgetSource,
+    OverlapWidget,
     requestWidgetUpdate,
     SvgWidget,
     TextWidget,
@@ -441,14 +444,17 @@ function GoalsWidget({
 
 // ------------------------------------------------------------- competitions
 
-function RankBadge({
+/** [rank] on a circle of [member]'s color, [size] across. */
+function RankCircle({
     rank,
     member,
-    size
+    size,
+    fontSize
 }: {
     rank: number
     member: CompetitionsWidgetMember
     size: number
+    fontSize: number
 }) {
     return (
         <FlexWidget
@@ -464,13 +470,91 @@ function RankBadge({
             <TextWidget
                 text={`${rank}`}
                 style={{
-                    fontSize: Math.round(size * 0.45),
+                    fontSize,
                     fontWeight: "700",
                     fontFamily: "monospace",
                     color: member.onColor as HexColor
                 }}
             />
         </FlexWidget>
+    )
+}
+
+/**
+ * As on the competition board: the rank in the member's own color, or with a
+ * profile picture, the picture ringed in it and the rank on a small badge at
+ * its corner, ringed in the widget's background. All within [size] square.
+ */
+function RankBadge({
+    rank,
+    member,
+    size,
+    c
+}: {
+    rank: number
+    member: CompetitionsWidgetMember
+    size: number
+    c: Palette
+}) {
+    if (!member.photo)
+        return (
+            <RankCircle
+                rank={rank}
+                member={member}
+                size={size}
+                fontSize={Math.round(size * 0.45)}
+            />
+        )
+    // The app's proportions: a 2dp ring and an 18dp badge on 32dp. The badge
+    // sits out past the picture's corner, so the picture gives up that much.
+    const ring = Math.max(1.5, size / 16)
+    const corner = Math.max(12, Math.round(size * 0.56))
+    const over = Math.round(corner * 0.25)
+    const pic = size - over
+    const inner = pic - 2 * ring
+    const badge = corner + 2 * ring
+    return (
+        <OverlapWidget style={{ width: size, height: size }}>
+            <FlexWidget
+                style={{
+                    width: pic,
+                    height: pic,
+                    borderRadius: pic / 2,
+                    backgroundColor: member.color as HexColor,
+                    alignItems: "center",
+                    justifyContent: "center"
+                }}
+            >
+                <ImageWidget
+                    // A file saved by the sync (see photos.ts), which the
+                    // widget reads as it would a URL.
+                    image={member.photo as ImageWidgetSource}
+                    imageWidth={inner}
+                    imageHeight={inner}
+                    radius={inner / 2}
+                    resizeMode="cover"
+                />
+            </FlexWidget>
+            <FlexWidget
+                style={{
+                    marginLeft: size - badge,
+                    marginTop: size - badge,
+                    width: badge,
+                    height: badge,
+                    borderRadius: badge / 2,
+                    backgroundColor: c.bg,
+                    alignItems: "center",
+                    justifyContent: "center"
+                }}
+            >
+                <RankCircle
+                    rank={rank}
+                    member={member}
+                    size={corner}
+                    fontSize={Math.round(corner * 0.55)}
+                />
+            </FlexWidget>
+        </OverlapWidget>
     )
 }
 
@@ -555,7 +639,12 @@ function CompetitionsWidget({
                             marginBottom: 6
                         }}
                     >
-                        <RankBadge rank={myIndex + 1} member={me} size={34} />
+                        <RankBadge
+                            rank={myIndex + 1}
+                            member={me}
+                            size={34}
+                            c={c}
+                        />
                         <TextWidget
                             text={`of ${comp.members.length}`}
                             style={{ fontSize: 13, color: c.ink3 }}
@@ -622,7 +711,7 @@ function CompetitionsWidget({
                             height: rowH
                         }}
                     >
-                        <RankBadge rank={m.rank} member={m} size={rowH} />
+                        <RankBadge rank={m.rank} member={m} size={rowH} c={c} />
                         <Stretch>
                             <TextWidget
                                 text={m.me ? `${m.username} (you)` : m.username}
