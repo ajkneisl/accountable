@@ -2,18 +2,8 @@
 // (see WorkoutTypePicker.ios.tsx).
 
 import { Text, View } from "react-native"
-import type { WorkoutType } from "@shared/index"
 import { ChoiceButton } from "../../../ui/primitives"
-import { WORKOUT_LABEL } from "./WorkoutCard"
-
-export const WORKOUT_TYPES = Object.entries(WORKOUT_LABEL).map(
-    ([value, label]) => ({ value: value as WorkoutType, label })
-)
-
-export type WorkoutTypePickerProps = {
-    value: WorkoutType
-    onChange: (type: WorkoutType) => void
-}
+import { WORKOUT_TYPES, type WorkoutTypePickerProps } from "./workoutTypes"
 
 export function WorkoutTypePicker({ value, onChange }: WorkoutTypePickerProps) {
     return (

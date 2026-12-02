@@ -12,7 +12,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers"
 import type { WorkoutType } from "@shared/index"
 import { useColors } from "../../../theme"
-import { WORKOUT_TYPES, type WorkoutTypePickerProps } from "./WorkoutTypePicker"
+import { WORKOUT_TYPES, type WorkoutTypePickerProps } from "./workoutTypes"
 
 export function WorkoutTypePicker({ value, onChange }: WorkoutTypePickerProps) {
     const colors = useColors()
