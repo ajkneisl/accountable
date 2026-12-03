@@ -42,7 +42,6 @@ export function BioSheet({
     return (
         <Sheet
             title={initial ? "Edit bio" : "Add a bio"}
-            description="Shown on your profile to everyone you share a competition with."
             onClose={onClose}
             action={{
                 label: busy ? "Saving…" : "Save",
@@ -57,7 +56,7 @@ export function BioSheet({
                     value={draft}
                     onChangeText={setDraft}
                     maxLength={MAX_BIO}
-                    placeholder="A line or two about you and what you're working on"
+                    placeholder="Write about yourself"
                     textAlignVertical="top"
                     style={{ height: 128, paddingTop: 14, paddingBottom: 14 }}
                 />

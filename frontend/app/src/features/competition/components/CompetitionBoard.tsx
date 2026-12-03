@@ -1,6 +1,6 @@
 // The heart of a competition, as two of the competition screen's pages: the
-// standings, answering "who's hitting their goals?", and the shared goals, one
-// card each, showing every member's progress toward it. Both show one
+// standings, answering "who's hitting their goals?", and the shared goals, a
+// row each that opens up, showing every member's progress toward it. Both show one
 // Monday-anchored week, shared through useCompetitionWeek, named in a heading
 // at the top of the page with the prev/next week control. The owner edits and adds shared goals
 // from the goals page's edit mode, as on the Goals tab.
@@ -10,7 +10,7 @@
 // of laying them out in one wide flex row.
 
 import { type ReactNode, useEffect, useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { LayoutAnimation, Pressable, Text, View } from "react-native"
 import {
     addCompetitionGoal,
     type CompetitionDetail,
@@ -22,12 +22,15 @@ import {
     useApi
 } from "@shared/index"
 import { useColors, useScheme } from "../../../theme"
+import { Avatar } from "../../../ui/Avatar"
+import { CheckIcon, ChevronIcon, CrossIcon } from "../../../ui/icons"
 import { WeekHeading } from "../../../ui/WeekHeading"
 import {
     AddCard,
     Bar,
     Button,
     Card,
+    Dot,
     IntegrationIcon,
     Mono,
     PaceTick,
@@ -40,6 +43,7 @@ import {
     integrationVisual,
     localWeekday,
     localWeekStart,
+    meetsTarget,
     streakLabel,
     unitLabel
 } from "../../dashboard/types"
@@ -82,13 +86,6 @@ const WEEKDAY_NAME = [
     "Sunday"
 ]
 const DAY_MS = 86_400_000
-
-/** "Tue, Nov 3" for a picked day. */
-const DAY_FMT = new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric"
-})
 
 /**
  * M T W T F S S chips that pick one day of the week for every shared goal at
@@ -143,12 +140,6 @@ function DayPicker({
     )
 }
 
-/** "Tue, Nov 3" for day [day] (0 = Monday) of the week starting [weekStart]. */
-function dayDate(weekStart: number, day: number): string {
-    // Noon, so a DST change can't tip the label onto the neighbouring day.
-    return DAY_FMT.format(new Date(weekStart + day * DAY_MS + DAY_MS / 2))
-}
-
 /** "Tuesday and Thursday" / "Monday, Tuesday and Friday". */
 function listDays(days: number[]): string {
     const names = days.map((d) => WEEKDAY_NAME[d])
@@ -157,11 +148,138 @@ function listDays(days: number[]): string {
         : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 }
 
+/** Diameter of one day's mark on a daily goal. */
+const DAY_MARK = 24
+
 /**
- * A member's week on a daily goal, one segment per day, Monday first: filled
- * in their color when the target was hit, coral when it was missed. Today fills
- * as it goes. Days still to come are faint, and days before the member was in
- * the competition fainter still.
+ * One day of a member's week on a daily goal, as a mark that says what
+ * happened without a key: a tick in their color for a day hit, a coral cross
+ * for one missed, a circle filling up in their color for today, a dot for a
+ * day still to come, and a dash for a day before they joined.
+ */
+function DayMark({
+    state,
+    pct,
+    color,
+    onColor
+}: {
+    state: DayState
+    /** How far today is toward the target, 0–100. */
+    pct: number
+    color: string
+    onColor: string
+}) {
+    const colors = useColors()
+    const circle = {
+        width: DAY_MARK,
+        height: DAY_MARK,
+        borderRadius: DAY_MARK / 2,
+        alignItems: "center" as const,
+        justifyContent: "center" as const
+    }
+    switch (state) {
+        case "hit":
+            return (
+                <View style={[circle, { backgroundColor: color }]}>
+                    <CheckIcon color={onColor} size={15} />
+                </View>
+            )
+        case "missed":
+            return (
+                <View
+                    style={[
+                        circle,
+                        {
+                            backgroundColor: colors.coralSoft,
+                            borderWidth: 1.5,
+                            borderColor: colors.coral
+                        }
+                    ]}
+                >
+                    <CrossIcon color={colors.coralInk} size={13} />
+                </View>
+            )
+        case "pending":
+            return (
+                <View
+                    style={[
+                        circle,
+                        {
+                            backgroundColor: colors.bgSunken,
+                            borderWidth: 1.5,
+                            borderColor: color,
+                            overflow: "hidden"
+                        }
+                    ]}
+                >
+                    {/* Fills from the bottom, like a glass. */}
+                    <View
+                        style={{
+                            position: "absolute",
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: `${pct}%`,
+                            backgroundColor: color,
+                            opacity: 0.55
+                        }}
+                    />
+                </View>
+            )
+        case "future":
+            return (
+                <View style={circle}>
+                    <View
+                        style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: 3,
+                            backgroundColor: colors.line
+                        }}
+                    />
+                </View>
+            )
+        case "excluded":
+            return (
+                <View style={circle}>
+                    <View
+                        style={{
+                            width: 9,
+                            height: 2,
+                            borderRadius: 1,
+                            backgroundColor: colors.line
+                        }}
+                    />
+                </View>
+            )
+    }
+}
+
+/**
+ * The weekday letters over a daily goal's marks, so each column reads as a
+ * day. Today's letter is picked out.
+ */
+function WeekdayHeader({ today }: { today: number | null }) {
+    return (
+        <View className="-mb-2 flex-row" importantForAccessibility="no">
+            {WEEKDAY.map((d, i) => (
+                <View key={i} className="flex-1 items-center">
+                    <Mono
+                        className={`text-[11px] font-semibold ${
+                            i === today ? "text-ink" : "text-ink-3"
+                        }`}
+                    >
+                        {d}
+                    </Mono>
+                </View>
+            ))}
+        </View>
+    )
+}
+
+/**
+ * A member's week on a daily goal, one {@link DayMark} per day, Monday first,
+ * in columns under the {@link WeekdayHeader}.
  */
 function DayStrip({
     states,
@@ -174,7 +292,8 @@ function DayStrip({
     target: number
     color: string
 }) {
-    const colors = useColors()
+    const scheme = useScheme()
+    const onColor = onMemberFill(color, scheme)
     const counted = states.filter((s) => s !== "excluded").length
     const hit = states.filter((s) => s === "hit").length
     const missed = states.flatMap((s, i) => (s === "missed" ? [i] : []))
@@ -183,76 +302,113 @@ function DayStrip({
         (missed.length ? `, missed ${listDays(missed)}` : "")
 
     return (
-        <View className="flex-row gap-1" accessible accessibilityLabel={label}>
-            {states.map((s, i) => {
-                const fill =
-                    s === "hit"
-                        ? 100
-                        : s === "pending"
-                          ? Math.min(
-                                100,
-                                ((vals[i] ?? 0) / Math.max(1, target)) * 100
-                            )
-                          : 0
-                return (
-                    <View
-                        key={i}
-                        style={{
-                            flex: 1,
-                            height: 10,
-                            borderRadius: 5,
-                            overflow: "hidden",
-                            backgroundColor:
-                                s === "missed"
-                                    ? colors.coralSoft
-                                    : colors.bgSunken,
-                            borderWidth: s === "missed" ? 1.5 : 0,
-                            borderColor: colors.coral,
-                            opacity:
-                                s === "future"
-                                    ? 0.5
-                                    : s === "excluded"
-                                      ? 0.25
-                                      : 1
-                        }}
-                    >
-                        {fill > 0 && (
-                            <View
-                                style={{
-                                    width: `${fill}%`,
-                                    height: "100%",
-                                    backgroundColor: color
-                                }}
-                            />
+        <View className="flex-row" accessible accessibilityLabel={label}>
+            {states.map((s, i) => (
+                <View key={i} className="flex-1 items-center">
+                    <DayMark
+                        state={s}
+                        pct={Math.min(
+                            100,
+                            ((vals[i] ?? 0) / Math.max(1, target)) * 100
                         )}
-                    </View>
-                )
-            })}
+                        color={color}
+                        onColor={onColor}
+                    />
+                </View>
+            ))}
         </View>
     )
 }
 
+/** Most avatars a goal's summary row shows before "+n". */
+const STACK_MAX = 3
+
+/**
+ * The people a goal's summary is about — those on pace, or a picked day's
+ * leader — as small overlapping avatars, each ringed in the card's color.
+ */
+function AvatarStack({
+    members,
+    avatars,
+    colorMap
+}: {
+    members: CompetitionMemberWeek[]
+    /** Member id → avatar version, from the competition's members. */
+    avatars: Record<string, number | null | undefined>
+    colorMap: Record<string, string>
+}) {
+    const scheme = useScheme()
+    const colors = useColors()
+    if (members.length === 0) return null
+    const shown = members.slice(0, STACK_MAX)
+    const extra = members.length - shown.length
+    return (
+        <View
+            className="flex-row items-center"
+            importantForAccessibility="no-hide-descendants"
+        >
+            {shown.map((m, i) => {
+                const fill = colorMap[m.userID] ?? FALLBACK_BAR_COLOR
+                return (
+                    <View
+                        key={m.userID}
+                        style={{
+                            marginLeft: i > 0 ? -8 : 0,
+                            borderRadius: 14,
+                            borderWidth: 2,
+                            borderColor: colors.bgCard
+                        }}
+                    >
+                        <Avatar
+                            userID={m.userID}
+                            username={m.username}
+                            avatarVersion={avatars[m.userID]}
+                            fill={fill}
+                            onFill={onMemberFill(fill, scheme)}
+                            size={24}
+                        />
+                    </View>
+                )
+            })}
+            {extra > 0 && (
+                <Mono className="ml-1 text-[12px] text-ink-3">+{extra}</Mono>
+            )}
+        </View>
+    )
+}
+
+/**
+ * One shared goal as a row of the goals list: its source, its target, and a
+ * line saying how everyone's doing, with the avatars of those it's about.
+ * Pressing it opens the detail underneath — each member's bar or days.
+ */
 function GoalProgress({
     board,
     currentWeek,
-    weekStart,
     day,
     meID,
     colorMap,
+    avatars,
+    expanded,
+    onToggle,
     onEdit
 }: {
     board: CompetitionGoalBoard
     currentWeek: boolean
-    /** Monday 00:00 (ms epoch) of the week shown. */
-    weekStart: number
     /** The day picked for the whole page (0 = Monday), or null for the week. */
     day: number | null
     meID?: string
     colorMap: Record<string, string>
+    /** Member id → avatar version, from the competition's members. */
+    avatars: Record<string, number | null | undefined>
+    /** Whether the detail is showing under the summary. */
+    expanded: boolean
+    onToggle: () => void
     /** Opens the edit sheet. Passed only while the page is in edit mode. */
     onEdit?: () => void
 }) {
     const scheme = useScheme()
+    const colors = useColors()
     const visual = integrationVisual(board.integration)
     const pace = paceTarget(board, currentWeek)
     const pacePct = Math.min(100, (pace / Math.max(1, board.target)) * 100)
@@ -284,117 +440,217 @@ function GoalProgress({
     else rows.sort((a, b) => shown(b.m) - shown(a.m))
     const amount = (v: number) =>
         formatAmount(board.integration, board.metric, v)
-    // One day of a weekly goal has no target of its own, so its bars compare
-    // members against that day's leader instead.
-    const dayLeader = Math.max(1, ...board.members.map(shown))
-    const barScale =
-        day !== null && !daily ? dayLeader : Math.max(1, board.target)
-    const showTarget = day === null || daily
-    // Not while editing, where it would crowd the Edit button.
-    const dayLabel = day !== null && !onEdit ? dayDate(weekStart, day) : null
+    // One day of a weekly goal has no target of its own, so rather than bars
+    // measured against nothing, it's a plain ranking of that day's amounts.
+    const rankedDay = day !== null && !daily
+    const barScale = Math.max(1, board.target)
+
+    // The summary: who's on pace for the week, or for a picked day who hit a
+    // daily target, or who led a weekly goal's day.
+    const dayName = day !== null ? WEEKDAY_NAME[day] : ""
+    let summary: string
+    let featured: CompetitionMemberWeek[]
+    if (rankedDay) {
+        const leader = rows[0]?.m
+        featured = leader && shown(leader) > 0 ? [leader] : []
+        summary = featured.length
+            ? `${leader.username} led on ${dayName} with ${amount(shown(leader))}`
+            : `Nothing on ${dayName} yet`
+    } else if (day !== null) {
+        featured = rows
+            .filter((r) => meetsTarget(board, r.m.vals[day] ?? 0, board.target))
+            .map((r) => r.m)
+        summary = `${featured.length} of ${rows.length} hit it on ${dayName}`
+    } else {
+        featured = rows.filter((r) => r.onPace).map((r) => r.m)
+        summary = `${featured.length} of ${rows.length} ${currentWeek ? "on pace" : "hit it"}`
+    }
 
     return (
-        <View className="gap-5">
-            <View className="flex-row items-center gap-3">
+        <View>
+            <Pressable
+                onPress={onToggle}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                accessibilityLabel={`${goalLabel(board)}, ${visual.sourceLabel}. ${summary}`}
+                className="flex-row items-center gap-3 px-5 py-4 active:opacity-70"
+            >
                 <SourceTile
                     label={visual.glyph}
                     variant={visual.tile}
                     icon={<IntegrationIcon name={board.integration} />}
                 />
-                <View className="flex-1">
-                    <Text className="text-base font-semibold tracking-tight text-ink">
+                <View className="flex-1 gap-0.5">
+                    <Text
+                        numberOfLines={1}
+                        className="text-base font-semibold tracking-tight text-ink"
+                    >
                         {goalLabel(board)}
                     </Text>
-                    <Text className="text-xs text-ink-3">
-                        {visual.sourceLabel}
+                    <Text numberOfLines={1} className="text-[13px] text-ink-3">
+                        {summary}
                     </Text>
                 </View>
-                {/* On each goal, so the rows still read as one day once the
-                    page's picker has scrolled away. */}
-                {dayLabel && (
-                    <Mono className="text-[11px] text-ink-2">{dayLabel}</Mono>
-                )}
-                {onEdit && (
+                {onEdit ? (
                     <Button
                         label="Edit"
                         variant="line"
                         size="sm"
                         onPress={onEdit}
                     />
+                ) : (
+                    <AvatarStack
+                        members={featured}
+                        avatars={avatars}
+                        colorMap={colorMap}
+                    />
                 )}
-            </View>
+                <View
+                    style={{
+                        transform: [{ rotate: expanded ? "90deg" : "0deg" }]
+                    }}
+                >
+                    <ChevronIcon color={colors.ink3} size={18} />
+                </View>
+            </Pressable>
 
-            <View className="gap-4">
-                {rows.map(({ m, states, daysHit, counted }) => {
-                    const isMe = m.userID === meID
-                    const color = colorMap[m.userID] ?? FALLBACK_BAR_COLOR
-                    const pct = Math.min(100, (shown(m) / barScale) * 100)
-                    return (
-                        <View key={m.userID} className="gap-2">
-                            <Pressable
-                                onPress={() => openProfile(m.userID)}
-                                accessibilityRole="button"
-                                accessibilityHint="Opens their profile"
-                                className="flex-row items-center gap-2 active:opacity-70"
-                            >
-                                <Text
-                                    numberOfLines={1}
-                                    className="flex-shrink text-[14px] font-medium text-ink"
-                                >
-                                    {m.username}
-                                </Text>
-                                {isMe && (
-                                    <Text className="text-[11px] text-ink-3">
-                                        you
-                                    </Text>
-                                )}
-                                <View className="flex-1" />
-                                <Mono className="text-[13px] text-ink-3">
-                                    {states ? (
-                                        <>
-                                            <Text className="font-bold text-ink">
-                                                {daysHit}
-                                            </Text>
-                                            {`/${counted} days`}
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Text className="font-bold text-ink">
-                                                {amount(shown(m))}
-                                            </Text>
-                                            {showTarget &&
-                                                `/${amount(board.target)}`}
-                                        </>
-                                    )}
-                                </Mono>
-                            </Pressable>
-
-                            {states ? (
-                                <DayStrip
-                                    states={states}
-                                    vals={m.vals}
-                                    target={board.target}
-                                    color={color}
-                                />
-                            ) : (
-                                // Progress toward the target; weekly goals add a pace marker.
-                                <Bar pct={pct} color={color} height={10}>
-                                    {!daily && day === null && (
-                                        <PaceTick
-                                            at={pacePct}
-                                            filled={pct >= pacePct}
-                                            onFillColor={onMemberFill(
-                                                color,
-                                                scheme
-                                            )}
+            {expanded && (
+                <View className="px-5 pb-5 pt-1">
+                    {rankedDay ? (
+                        <View className="gap-3">
+                            <Text className="text-[12px] leading-[17px] text-ink-3">
+                                A weekly goal has no daily target, so this ranks
+                                everyone by {WEEKDAY_NAME[day]}'s{" "}
+                                {unitLabel(board.integration, board.metric)}.
+                            </Text>
+                            {rows.map(({ m }, i) => {
+                                const isMe = m.userID === meID
+                                return (
+                                    <Pressable
+                                        key={m.userID}
+                                        onPress={() => openProfile(m.userID)}
+                                        accessibilityRole="button"
+                                        accessibilityHint="Opens their profile"
+                                        className="flex-row items-center gap-3 active:opacity-70"
+                                    >
+                                        <Mono className="w-4 text-[13px] text-ink-3">
+                                            {i + 1}
+                                        </Mono>
+                                        <Dot
+                                            color={
+                                                colorMap[m.userID] ??
+                                                FALLBACK_BAR_COLOR
+                                            }
+                                            size={10}
                                         />
-                                    )}
-                                </Bar>
-                            )}
+                                        <Text
+                                            numberOfLines={1}
+                                            className="flex-shrink text-[14px] font-medium text-ink"
+                                        >
+                                            {m.username}
+                                        </Text>
+                                        {isMe && (
+                                            <Text className="text-[11px] text-ink-3">
+                                                you
+                                            </Text>
+                                        )}
+                                        <View className="flex-1" />
+                                        <Mono className="text-[14px] font-bold text-ink">
+                                            {amount(shown(m))}
+                                        </Mono>
+                                    </Pressable>
+                                )
+                            })}
                         </View>
-                    )
-                })}
-            </View>
+                    ) : (
+                        <View className="gap-4">
+                            {dayView && (
+                                <WeekdayHeader
+                                    today={currentWeek ? today : null}
+                                />
+                            )}
+                            {rows.map(({ m, states, daysHit, counted }) => {
+                                const isMe = m.userID === meID
+                                const color =
+                                    colorMap[m.userID] ?? FALLBACK_BAR_COLOR
+                                const pct = Math.min(
+                                    100,
+                                    (shown(m) / barScale) * 100
+                                )
+                                return (
+                                    <View key={m.userID} className="gap-2">
+                                        <Pressable
+                                            onPress={() =>
+                                                openProfile(m.userID)
+                                            }
+                                            accessibilityRole="button"
+                                            accessibilityHint="Opens their profile"
+                                            className="flex-row items-center gap-2 active:opacity-70"
+                                        >
+                                            <Text
+                                                numberOfLines={1}
+                                                className="flex-shrink text-[14px] font-medium text-ink"
+                                            >
+                                                {m.username}
+                                            </Text>
+                                            {isMe && (
+                                                <Text className="text-[11px] text-ink-3">
+                                                    you
+                                                </Text>
+                                            )}
+                                            <View className="flex-1" />
+                                            <Mono className="text-[13px] text-ink-3">
+                                                {states ? (
+                                                    <>
+                                                        <Text className="font-bold text-ink">
+                                                            {daysHit}
+                                                        </Text>
+                                                        {`/${counted} days`}
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Text className="font-bold text-ink">
+                                                            {amount(shown(m))}
+                                                        </Text>
+                                                        {`/${amount(board.target)}`}
+                                                    </>
+                                                )}
+                                            </Mono>
+                                        </Pressable>
+
+                                        {states ? (
+                                            <DayStrip
+                                                states={states}
+                                                vals={m.vals}
+                                                target={board.target}
+                                                color={color}
+                                            />
+                                        ) : (
+                                            // Progress toward the target; weekly goals add a pace marker.
+                                            <Bar
+                                                pct={pct}
+                                                color={color}
+                                                height={10}
+                                            >
+                                                {!daily && day === null && (
+                                                    <PaceTick
+                                                        at={pacePct}
+                                                        filled={pct >= pacePct}
+                                                        onFillColor={onMemberFill(
+                                                            color,
+                                                            scheme
+                                                        )}
+                                                    />
+                                                )}
+                                            </Bar>
+                                        )}
+                                    </View>
+                                )
+                            })}
+                        </View>
+                    )}
+                </View>
+            )}
         </View>
     )
 }
@@ -492,6 +748,69 @@ export function useCompetitionWeek(
 
 export type CompetitionWeekView = ReturnType<typeof useCompetitionWeek>
 
+/** "Hit" or "Not yet", for a goal's mark in the standings. */
+function hitLabel(board: CompetitionGoalBoard, hit: boolean): string {
+    return `${goalLabel(board)}: ${hit ? "on pace" : "not on pace"}`
+}
+
+/**
+ * One shared goal on a standings row: its source's icon, the same one as on
+ * the goal's card, with a tick in the member's color once they're on pace.
+ * Until then it's faded.
+ */
+function GoalChip({
+    board,
+    hit,
+    color,
+    ring
+}: {
+    board: CompetitionGoalBoard
+    hit: boolean
+    color: string
+    /** The row's background, round the tick so it sits apart. */
+    ring: string
+}) {
+    const colors = useColors()
+    const scheme = useScheme()
+    return (
+        <View
+            accessible
+            accessibilityLabel={hitLabel(board, hit)}
+            style={{
+                width: 28,
+                height: 28,
+                borderRadius: 9,
+                backgroundColor: hit ? colors.bgSunken : "transparent",
+                borderWidth: hit ? 0 : 1.5,
+                borderColor: colors.line
+            }}
+            className="items-center justify-center"
+        >
+            <View style={{ opacity: hit ? 1 : 0.35 }}>
+                <IntegrationIcon name={board.integration} size={16} />
+            </View>
+            {hit && (
+                <View
+                    style={{
+                        position: "absolute",
+                        right: -5,
+                        bottom: -5,
+                        width: 16,
+                        height: 16,
+                        borderRadius: 8,
+                        borderWidth: 2,
+                        borderColor: ring,
+                        backgroundColor: color
+                    }}
+                    className="items-center justify-center"
+                >
+                    <CheckIcon color={onMemberFill(color, scheme)} size={9} />
+                </View>
+            )}
+        </View>
+    )
+}
+
 /** The standings page: the week's ranking, one roomy row per member. */
 export function StandingsPage({
     competition,
@@ -518,7 +837,7 @@ export function StandingsPage({
         <>
             {(goalCount > 0 || !currentWeek) && <WeekBar view={view} />}
 
-            {standings ? (
+            {standings && week ? (
                 <Card className="overflow-hidden">
                     {standings.map((s, i) => (
                         <MemberRow
@@ -544,20 +863,20 @@ export function StandingsPage({
                                 <Text className="text-[12px] text-ink-3">
                                     {streakLabel(s.streak)}
                                 </Text>
-                                {/* One segment per shared goal, in the
+                                {/* Each shared goal as its icon, in the
                                         Goals page's order. */}
-                                <View className="flex-row gap-1">
-                                    {s.hits.map((hit, gi) => (
-                                        <View
-                                            key={gi}
-                                            style={{
-                                                width: 18,
-                                                height: 8,
-                                                borderRadius: 4,
-                                                backgroundColor: hit
-                                                    ? s.color
-                                                    : colors.line
-                                            }}
+                                <View className="flex-row gap-2">
+                                    {week.goals.map((g, gi) => (
+                                        <GoalChip
+                                            key={boardKey(g)}
+                                            board={g}
+                                            hit={s.hits[gi]}
+                                            color={s.color}
+                                            ring={
+                                                s.userID === meID
+                                                    ? colors.bgSunken
+                                                    : colors.bgCard
+                                            }
                                         />
                                     ))}
                                 </View>
@@ -581,8 +900,9 @@ export function StandingsPage({
 }
 
 /**
- * The goals page: a card per shared goal. In [editMode] — the owner's pencil,
- * top right — each card gets an Edit button and a New shared goal card follows
+ * The goals page: one list with a row per shared goal, each opening to show
+ * every member's progress. In [editMode] — the owner's pencil, top right — each
+ * row gets an Edit button and a New shared goal card follows
  * them, like the Goals tab.
  */
 export function GoalsPage({
@@ -643,6 +963,23 @@ export function GoalsPage({
     }
 
     const hasGoals = week !== null && week.goals.length > 0
+    // The goals that are open. Until one is pressed, the first is, so there's
+    // detail to see straight away.
+    const [opened, setOpened] = useState<Set<string> | null>(null)
+    const firstKey = week?.goals[0] ? boardKey(week.goals[0]) : null
+    const isOpen = (key: string) =>
+        opened ? opened.has(key) : key === firstKey
+    function toggle(key: string) {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut)
+        setOpened((prev) => {
+            const next = new Set(prev ?? (firstKey ? [firstKey] : []))
+            if (next.has(key)) next.delete(key)
+            else next.add(key)
+            return next
+        })
+    }
+    const avatars: Record<string, number | null | undefined> = {}
+    for (const m of competition.members) avatars[m.userID] = m.avatarVersion
     // The day the competition started, if this is the week it started in.
     const startedAt = competition.createdAt
     const firstDay =
@@ -670,21 +1007,36 @@ export function GoalsPage({
             )}
 
             {hasGoals ? (
-                week.goals.map((board) => (
-                    <Card key={boardKey(board)} className="p-5">
-                        <GoalProgress
-                            board={board}
-                            currentWeek={currentWeek}
-                            weekStart={week.weekStart}
-                            day={day}
-                            meID={meID}
-                            colorMap={colorMap}
-                            onEdit={
-                                editMode ? () => setEditing(board) : undefined
-                            }
-                        />
-                    </Card>
-                ))
+                // One list, a row per goal, ruled off from each other.
+                <Card className="overflow-hidden">
+                    {week.goals.map((board, i) => {
+                        const key = boardKey(board)
+                        return (
+                            <View
+                                key={key}
+                                className={
+                                    i > 0 ? "border-t border-line-2" : ""
+                                }
+                            >
+                                <GoalProgress
+                                    board={board}
+                                    currentWeek={currentWeek}
+                                    day={day}
+                                    meID={meID}
+                                    colorMap={colorMap}
+                                    avatars={avatars}
+                                    expanded={isOpen(key)}
+                                    onToggle={() => toggle(key)}
+                                    onEdit={
+                                        editMode
+                                            ? () => setEditing(board)
+                                            : undefined
+                                    }
+                                />
+                            </View>
+                        )
+                    })}
+                </Card>
             ) : (
                 <Card className="p-5">
                     <Text className="text-[13px] text-ink-3">

@@ -56,6 +56,19 @@ export function CheckIcon({ color, size = 24 }: IconProps) {
     )
 }
 
+/** Cross for missed states. */
+export function CrossIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path
+                d="M7 7l10 10M17 7L7 17"
+                {...stroke(color)}
+                strokeWidth={2.6}
+            />
+        </Svg>
+    )
+}
+
 /** Magnifying glass for search. */
 export function SearchIcon({ color, size = 24 }: IconProps) {
     return (
