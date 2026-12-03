@@ -4,7 +4,7 @@ import api.Error
 import api.suspendTransaction
 import email.Email
 import email.Mail
-import features.competition.competitionsFor
+import features.competition.shareACompetition
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,6 +29,9 @@ enum class ReportReason {
 
     /** Their username. */
     USERNAME,
+
+    /** Their profile's bio. */
+    BIO,
 }
 
 /** What a moderator did about a report. */
@@ -41,12 +44,15 @@ enum class ReportResolution {
 
     /** The reported username was replaced with a generated one. */
     USERNAME_RESET,
+
+    /** The reported bio was cleared. */
+    BIO_CLEARED,
 }
 
 /**
- * One person's report about another. It keeps what was reported as it was then — the username, and
- * for a picture its version (with a copy of the picture under [ImageKind.REPORT]) — since either
- * may well have changed by the time it's looked at.
+ * One person's report about another. It keeps what was reported as it was then — the username, for
+ * a picture its version (with a copy of the picture under [ImageKind.REPORT]), and for a bio its
+ * text — since any of them may well have changed by the time it's looked at.
  */
 object UserReports : Table("user_reports") {
     val id = uuid("id").clientDefault { UUID.randomUUID() }
@@ -59,6 +65,9 @@ object UserReports : Table("user_reports") {
 
     /** The reported picture's version, for an [ReportReason.AVATAR] report. */
     val avatarVersion = long("avatar_version").nullable()
+
+    /** The reported bio's text, for a [ReportReason.BIO] report. */
+    val bio = varchar("bio", user.MAX_BIO).nullable()
 
     /** Anything the reporter added. */
     val details = varchar("details", MAX_DETAILS).nullable()
@@ -83,12 +92,6 @@ const val MAX_DETAILS = 500
 
 private val log = LoggerFactory.getLogger("features.moderation.Report")
 
-/** True iff [a] and [b] are in at least one competition together. */
-private suspend fun shareACompetition(a: UUID, b: UUID): Boolean {
-    val theirs = competitionsFor(b).map { it.id }.toSet()
-    return competitionsFor(a).any { it.id in theirs }
-}
-
 /**
  * Report [reportedID]'s [reason] on behalf of [reporterID]. Only someone they share a competition
  * with can see them, so only they can report them; to anyone else they don't exist. Reporting the
@@ -112,6 +115,13 @@ suspend fun reportUser(
     val avatarVersion =
         when (reason) {
             ReportReason.AVATAR -> reported.avatarVersion ?: Error.text("they have no profile picture")
+            ReportReason.USERNAME,
+            ReportReason.BIO -> null
+        }
+    val bio =
+        when (reason) {
+            ReportReason.BIO -> reported.bio ?: Error.text("they have no bio")
+            ReportReason.AVATAR,
             ReportReason.USERNAME -> null
         }
 
@@ -126,6 +136,7 @@ suspend fun reportUser(
                             when (reason) {
                                 ReportReason.AVATAR -> UserReports.avatarVersion eq avatarVersion
                                 ReportReason.USERNAME -> UserReports.username eq reported.username
+                                ReportReason.BIO -> UserReports.bio eq bio
                             }
                     }
                     .limit(1)
@@ -140,6 +151,7 @@ suspend fun reportUser(
                 it[UserReports.reason] = reason
                 it[UserReports.username] = reported.username
                 it[UserReports.avatarVersion] = avatarVersion
+                it[UserReports.bio] = bio
                 it[UserReports.details] = note
                 it[createdAt] = System.currentTimeMillis()
             }
@@ -177,6 +189,7 @@ private fun notifyModerators(
         when (reason) {
             ReportReason.AVATAR -> "profile picture"
             ReportReason.USERNAME -> "username"
+            ReportReason.BIO -> "bio"
         }
     val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
     val lines = buildList {
@@ -189,6 +202,10 @@ private fun notifyModerators(
         if (reason == ReportReason.AVATAR) {
             add("Picture: $webUrl/api/avatars/${reported.id}?v=${reported.avatarVersion}")
             add("A copy is kept at ${ImageKind.REPORT.folder}/$reportID.jpg.")
+        }
+        if (reason == ReportReason.BIO) {
+            add("")
+            add("Bio: ${reported.bio}")
         }
         if (details != null) {
             add("")

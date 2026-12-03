@@ -4,7 +4,7 @@ import { ContactLink, LegalPage } from "./LegalPage"
 /** Privacy policy, served at /privacy. */
 export default function Privacy() {
     return (
-        <LegalPage title="Privacy Policy" updated="November 27, 2026">
+        <LegalPage title="Privacy Policy" updated="December 2, 2026">
             <p>
                 Beacc tracks your goals from the apps you already use and lets
                 you compete with friends. This policy explains what we collect
@@ -57,6 +57,11 @@ export default function Privacy() {
                 a resized copy. Anyone in a competition with you can see it.
             </p>
             <p>
+                <strong>Your bio.</strong> If you write one for your profile, we
+                store it until you change or clear it. Anyone in a competition
+                with you can see it.
+            </p>
+            <p>
                 <strong>What you create.</strong> Your goals, habits and the
                 days you check them off, your streak, and the competitions you
                 create or join.
@@ -101,10 +106,11 @@ export default function Privacy() {
             <h2>Who can see it</h2>
             <p>
                 <strong>Members of your competitions.</strong> When you join a
-                competition, the other members can see your username, profile
-                picture, color, streak, and your progress on that competition's
-                shared goals. They don't see your other goals or your habits.
-                Leaving a competition stops sharing with it.
+                competition, the other members can see your profile (your
+                username, profile picture, bio and when you joined Beacc), your
+                color, streak, and your progress on that competition's shared
+                goals. They don't see your other goals or your habits. Leaving a
+                competition stops sharing with it.
             </p>
             <p>
                 <strong>Your feed.</strong> Members of a competition also see
@@ -120,9 +126,9 @@ export default function Privacy() {
             </p>
             <p>
                 <strong>Reports.</strong> If you report someone's profile
-                picture or username, we keep the report, what was reported and
-                who sent it, so we can review it. The person you report isn't
-                told who reported them.
+                picture, username or bio, we keep the report, what was reported
+                and who sent it, so we can review it. The person you report
+                isn't told who reported them.
             </p>
             <p>
                 <strong>Service providers.</strong> We host Beacc on Amazon Web

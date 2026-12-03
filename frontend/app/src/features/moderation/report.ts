@@ -1,7 +1,7 @@
-// Reporting someone for their profile picture or name: a menu of what's wrong,
-// a confirmation, then a thank-you. Opened from their member row in a
-// competition's settings, or by long-pressing them on a standings row or feed
-// card. The server only takes reports about people you share a competition
+// Reporting someone for their profile picture, name or bio: a menu of what's
+// wrong, a confirmation, then a thank-you. Opened from their profile, their
+// member row in a competition's settings, or by long-pressing them on a
+// standings row or feed card. The server only takes reports about people you share a competition
 // with, which is everyone these are opened from.
 
 import { Alert } from "react-native"
@@ -19,6 +19,8 @@ export type ReportTarget = {
     username: string
     /** Absent or null if they have no picture: there's nothing to report then. */
     avatarVersion?: number | null
+    /** Only known on their profile; absent or null leaves the bio off the menu. */
+    bio?: string | null
 }
 
 /** The menu choices for reporting [target], to show alone or after others. */
@@ -40,7 +42,16 @@ export function reportActions(
             label: "Report username",
             destructive: true,
             run: () => void report(api, target, "USERNAME")
-        }
+        },
+        ...(target.bio
+            ? [
+                  {
+                      label: "Report bio",
+                      destructive: true,
+                      run: () => void report(api, target, "BIO")
+                  }
+              ]
+            : [])
     ]
 }
 
@@ -54,7 +65,12 @@ async function report(
     target: ReportTarget,
     reason: ReportReason
 ) {
-    const what = reason === "AVATAR" ? "profile picture" : "username"
+    const what =
+        reason === "AVATAR"
+            ? "profile picture"
+            : reason === "BIO"
+              ? "bio"
+              : "username"
     const ok = await confirm(
         `Report ${target.username}'s ${what}?`,
         `We'll review it and take it down if it breaks the rules. ${target.username} won't know who reported it.`,

@@ -54,6 +54,7 @@ export default function AppLayout() {
                             />
                             <Stack.Screen name="competition/[id]/settings" />
                             <Stack.Screen name="integrations/[name]" />
+                            <Stack.Screen name="profile/[id]" />
                             <Stack.Screen name="settings" />
                         </Stack>
                     </HabitsProvider>

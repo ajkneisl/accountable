@@ -4,7 +4,7 @@
 // picked out by their profile circles; everyone else is listed underneath.
 
 import { useEffect, useState } from "react"
-import { Text, View } from "react-native"
+import { Pressable, Text, View } from "react-native"
 import {
     type CompetitionLeaderboard,
     getCompetitionLeaderboard,
@@ -14,6 +14,7 @@ import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { Bar, Card, Mono } from "../../../ui/primitives"
 import { FALLBACK_BAR_COLOR, onMemberFill } from "../colors"
+import { openProfile } from "../../profile/open"
 import { MemberRow } from "./MemberRow"
 
 type Entry = CompetitionLeaderboard["members"][number]
@@ -43,7 +44,13 @@ function TopPlace({
     const first = rank === 1
     const size = first ? 88 : 64
     return (
-        <View className="flex-1 items-center" style={{ maxWidth: 124 }}>
+        <Pressable
+            onPress={() => openProfile(entry.userID)}
+            accessibilityRole="button"
+            accessibilityHint="Opens their profile"
+            className="flex-1 items-center active:opacity-70"
+            style={{ maxWidth: 124 }}
+        >
             <Avatar
                 userID={entry.userID}
                 username={entry.username}
@@ -85,7 +92,7 @@ function TopPlace({
                 </Text>
                 {entry.weeksWon === 1 ? " wk" : " wks"}
             </Mono>
-        </View>
+        </Pressable>
     )
 }
 

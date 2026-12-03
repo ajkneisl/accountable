@@ -20,6 +20,59 @@ export interface SelfResponse extends User {
     avatarVersion?: number | null
     /** Whether they can moderate on the website. */
     isAdmin?: boolean
+    /** What they wrote about themselves for their profile; absent if they haven't. */
+    bio?: string | null
+}
+
+/** Longest bio the server accepts, in characters. */
+export const MAX_BIO = 160
+
+/**
+ * Someone's profile, as those who share a competition with them (and they
+ * themselves) see it.
+ */
+export interface Profile extends User {
+    /** The color that stands for them in competitions. */
+    color: HabitColor
+    /** For their profile picture's URL ({@link avatarUrl}); absent if they have none. */
+    avatarVersion?: number | null
+    /** What they wrote about themselves; absent if they haven't. */
+    bio?: string | null
+}
+
+/**
+ * GET /api/users/{userID}/profile — yours, or that of someone you share a
+ * competition with. Anyone else's is a "does not exist" error.
+ */
+export function getProfile(
+    config: ApiConfig,
+    userID: string
+): Promise<Profile> {
+    return request(
+        config,
+        "GET",
+        `/users/${encodeURIComponent(userID)}/profile`,
+        undefined,
+        { auth: true }
+    )
+}
+
+/**
+ * PUT /api/user/bio — set the authenticated user's bio; blank clears it.
+ * Resolves to the bio as stored (trimmed), or null if it was cleared.
+ */
+export async function updateBio(
+    config: ApiConfig,
+    bio: string
+): Promise<string | null> {
+    const res: { bio?: string | null } = await request(
+        config,
+        "PUT",
+        "/user/bio",
+        { bio },
+        { auth: true }
+    )
+    return res.bio ?? null
 }
 
 /**
@@ -211,11 +264,11 @@ export function removeAvatar(config: ApiConfig): Promise<void> {
 }
 
 /** What about a person is being reported. */
-export type ReportReason = "AVATAR" | "USERNAME"
+export type ReportReason = "AVATAR" | "USERNAME" | "BIO"
 
 /**
  * POST /api/users/{userID}/report — report someone you share a competition
- * with for their profile picture or username. Reporting the same thing twice
+ * with for their profile picture, username or bio. Reporting the same thing twice
  * is accepted but only filed once.
  */
 export function reportUser(

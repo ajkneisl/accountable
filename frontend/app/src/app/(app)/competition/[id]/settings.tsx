@@ -39,6 +39,7 @@ import { Row, Section } from "../../../../ui/SettingsList"
 import { confirm } from "../../../../ui/confirm"
 import { showMenu } from "../../../../ui/menu"
 import { reportActions } from "../../../../features/moderation/report"
+import { openProfile } from "../../../../features/profile/open"
 import { Card, Display, Dot, ErrorList, Input } from "../../../../ui/primitives"
 
 /** Longest name the server accepts. */
@@ -320,18 +321,23 @@ export default function CompetitionSettings() {
     }
 
     /**
-     * Another member's choices: anyone can report them, and the owner can also
-     * hand them the competition or remove them.
+     * Another member's choices: anyone can see their profile or report them,
+     * and the owner can also hand them the competition or remove them.
      */
     function manageMember(member: CompetitionMember) {
         if (!detail) return
         const competition = detail
+        const profile = {
+            label: "View profile",
+            run: () => openProfile(member.userID)
+        }
         const report = reportActions(api, member)
         if (!isOwner) {
-            showMenu(member.username, report)
+            showMenu(member.username, [profile, ...report])
             return
         }
         showMenu(member.username, [
+            profile,
             {
                 label: "Make owner",
                 run: async () => {
@@ -460,7 +466,6 @@ export default function CompetitionSettings() {
             <Section title={`Members · ${detail.members.length}`}>
                 {detail.members.map((m, i) => {
                     const isMe = m.userID === user?.userID
-                    const tappable = !isMe && !busy
                     return (
                         <Row
                             key={m.userID}
@@ -477,7 +482,11 @@ export default function CompetitionSettings() {
                                       : `Joined ${DATE_FMT.format(new Date(m.joinedAt))}`
                             }
                             onPress={
-                                tappable ? () => manageMember(m) : undefined
+                                busy
+                                    ? undefined
+                                    : isMe
+                                      ? () => openProfile(m.userID)
+                                      : () => manageMember(m)
                             }
                         />
                     )

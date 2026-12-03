@@ -17,6 +17,7 @@ import { Card, IntegrationIcon, Mono } from "../../ui/primitives"
 import { memberFill, onMemberFill } from "../competition/colors"
 import { CompetitionIcon } from "../competition/components/CompetitionIcon"
 import { showReportMenu } from "../moderation/report"
+import { openProfile } from "../profile/open"
 import {
     type DistanceUnit,
     deviceDistanceUnit,
@@ -215,20 +216,24 @@ export function FeedCard({
         ).values()
     ]
 
-    // Holding someone else's name offers to report their picture or name.
+    // Pressing who it's from opens their profile; holding someone else's offers
+    // to report their picture or name.
     const report = mine ? undefined : () => showReportMenu(api, post.actor)
 
     return (
         <Card className="gap-3 p-4">
             <Pressable
+                onPress={() => openProfile(post.actor.userID)}
                 onLongPress={report}
+                accessibilityRole="button"
+                accessibilityHint="Opens their profile"
                 accessibilityActions={
                     report
                         ? [{ name: "longpress", label: "Report" }]
                         : undefined
                 }
                 onAccessibilityAction={report}
-                className="flex-row items-center gap-3"
+                className="flex-row items-center gap-3 active:opacity-70"
             >
                 <Avatar
                     userID={post.actor.userID}

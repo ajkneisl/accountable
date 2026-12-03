@@ -22,19 +22,26 @@ import user.findUserByID
 import user.findUserByUsername
 import user.invalidateViewsOf
 import user.setAvatarVersion
+import user.updateBio
 import user.updateUsername
 
 /** A person as the admin pages show them, as they are now. */
 @Serializable
-data class AdminUser(val userID: String, val username: String, val avatarVersion: Long? = null)
+data class AdminUser(
+    val userID: String,
+    val username: String,
+    val avatarVersion: Long? = null,
+    val bio: String? = null,
+)
 
 /**
  * A report as moderators see it.
  *
  * @param reported The reported person as they are now.
  * @param reportedUsername Their username when they were reported.
- * @param reportedAvatarVersion The reported picture's version; null for a username report.
- * @param changedSince Whether what was reported has since changed (a new picture, or a new name),
+ * @param reportedAvatarVersion The reported picture's version; null for other reports.
+ * @param reportedBio The reported bio's text; null for other reports.
+ * @param changedSince Whether what was reported has since changed (a new picture, name or bio),
  *   so acting on it would hit something nobody reported.
  * @param resolvedBy The username of the moderator who resolved it, if they still have an account.
  */
@@ -47,6 +54,7 @@ data class AdminReport(
     val reporter: AdminUser,
     val reportedUsername: String,
     val reportedAvatarVersion: Long? = null,
+    val reportedBio: String? = null,
     val details: String? = null,
     val changedSince: Boolean,
     val resolution: ReportResolution? = null,
@@ -64,6 +72,9 @@ enum class ReportAction {
 
     /** Replace the reported username with a generated one. Only for [ReportReason.USERNAME]. */
     RESET_USERNAME,
+
+    /** Clear the reported bio. Only for [ReportReason.BIO]. */
+    CLEAR_BIO,
 }
 
 /** Request body for [POST /admin/reports/{id}/resolve]. */
@@ -106,11 +117,16 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
     val people =
         if (ids.isEmpty()) emptyMap()
         else
-            Users.select(Users.id, Users.username, Users.avatarVersion)
+            Users.select(Users.id, Users.username, Users.avatarVersion, Users.bio)
                 .where { Users.id inList ids }
                 .associate {
                     it[Users.id] to
-                        AdminUser(it[Users.id].toString(), it[Users.username], it[Users.avatarVersion])
+                        AdminUser(
+                            it[Users.id].toString(),
+                            it[Users.username],
+                            it[Users.avatarVersion],
+                            it[Users.bio],
+                        )
                 }
 
     // Reports cascade away with either person, so both are always found; resolvers may not be.
@@ -126,8 +142,9 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
             reporter = person(row[UserReports.reporterID]),
             reportedUsername = row[UserReports.username],
             reportedAvatarVersion = row[UserReports.avatarVersion],
+            reportedBio = row[UserReports.bio],
             details = row[UserReports.details],
-            changedSince = changedSince(row, reported.username, reported.avatarVersion),
+            changedSince = changedSince(row, reported.username, reported.avatarVersion, reported.bio),
             resolution = row[UserReports.resolution],
             resolvedAt = row[UserReports.resolvedAt],
             resolvedBy = row[UserReports.resolvedBy]?.let { people[it]?.username },
@@ -135,19 +152,25 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
     }
 }
 
-/** Whether the reported person's name or picture is no longer the one in [row]. */
-private fun changedSince(row: ResultRow, username: String, avatarVersion: Long?): Boolean =
+/** Whether the reported person's name, picture or bio is no longer the one in [row]. */
+private fun changedSince(
+    row: ResultRow,
+    username: String,
+    avatarVersion: Long?,
+    bio: String?,
+): Boolean =
     when (row[UserReports.reason]) {
         ReportReason.AVATAR -> avatarVersion != row[UserReports.avatarVersion]
         ReportReason.USERNAME -> username != row[UserReports.username]
+        ReportReason.BIO -> bio != row[UserReports.bio]
     }
 
 /**
  * Do [action] about [reportID] on behalf of [adminID], and close it along with every other open
- * report about the same picture or name, since those were answered too.
+ * report about the same picture, name or bio, since those were answered too.
  *
  * Taking something down only works while it's still what was reported: if they've since changed
- * their picture or name, the new one wasn't reported, so it's left alone.
+ * it, the new one wasn't reported, so it's left alone.
  */
 suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
     val report =
@@ -159,7 +182,7 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
     val reportedID = report[UserReports.reportedID]
     val reason = report[UserReports.reason]
     val reported = findUserByID(reportedID) ?: Error.notFound("user")
-    val stale = changedSince(report, reported.username, reported.avatarVersion)
+    val stale = changedSince(report, reported.username, reported.avatarVersion, reported.bio)
 
     val resolution =
         when (action) {
@@ -179,6 +202,12 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                 invalidateViewsOf(reportedID)
                 ReportResolution.USERNAME_RESET
             }
+            ReportAction.CLEAR_BIO -> {
+                if (reason != ReportReason.BIO) Error.text("only a bio report can clear a bio")
+                if (stale) Error.text("they've changed their bio since it was reported")
+                updateBio(reportedID, null)
+                ReportResolution.BIO_CLEARED
+            }
         }
 
     val now = System.currentTimeMillis()
@@ -190,6 +219,7 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                 when (reason) {
                     ReportReason.AVATAR -> UserReports.avatarVersion eq report[UserReports.avatarVersion]
                     ReportReason.USERNAME -> UserReports.username eq report[UserReports.username]
+                    ReportReason.BIO -> UserReports.bio eq report[UserReports.bio]
                 }
         }) {
             it[UserReports.resolution] = resolution

@@ -6,15 +6,21 @@ export type ReportResolution =
     | "DISMISSED"
     | "PICTURE_REMOVED"
     | "USERNAME_RESET"
+    | "BIO_CLEARED"
 
 /** What a moderator can do about a report. */
-export type ReportAction = "DISMISS" | "REMOVE_PICTURE" | "RESET_USERNAME"
+export type ReportAction =
+    | "DISMISS"
+    | "REMOVE_PICTURE"
+    | "RESET_USERNAME"
+    | "CLEAR_BIO"
 
 /** A person as the admin pages show them, as they are now. */
 export interface AdminUser {
     userID: string
     username: string
     avatarVersion?: number | null
+    bio?: string | null
 }
 
 /** A report as moderators see it. */
@@ -28,10 +34,12 @@ export interface AdminReport {
     reporter: AdminUser
     /** Their username when they were reported. */
     reportedUsername: string
-    /** The reported picture's version; null for a username report. */
+    /** The reported picture's version; null for other reports. */
     reportedAvatarVersion?: number | null
+    /** The reported bio's text; null for other reports. */
+    reportedBio?: string | null
     details?: string | null
-    /** The reported picture or name has since been replaced, so it can't be taken down. */
+    /** The reported picture, name or bio has since been replaced, so it can't be taken down. */
     changedSince: boolean
     resolution?: ReportResolution | null
     resolvedAt?: number | null

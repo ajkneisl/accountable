@@ -104,6 +104,8 @@ fun initDb() {
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at BIGINT")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at BIGINT")
+        exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(160)")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS bio VARCHAR(160)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolution VARCHAR(16)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolved_at BIGINT")
         exec(

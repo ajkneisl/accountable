@@ -1,5 +1,6 @@
 package user
 
+import api.Error
 import api.MappedTable
 import api.toEntity
 import api.verify.VerificationScope
@@ -72,8 +73,14 @@ object Users : Table("users") {
     /** [User.lastActiveAt] */
     val lastActiveAt = long("last_active_at").nullable()
 
+    /** [User.bio] */
+    val bio = varchar("bio", MAX_BIO).nullable()
+
     override val primaryKey = PrimaryKey(id)
 }
+
+/** Longest bio a user may set, in characters. */
+const val MAX_BIO = 160
 
 /**
  * A user.
@@ -95,6 +102,7 @@ object Users : Table("users") {
  * @param totpLastStep The time step of the last code they used, so no code works twice.
  * @param lastActiveAt When they last used the app or website, to within [Activity]'s interval;
  *   null if not since this was first tracked.
+ * @param bio What they wrote about themselves for their profile, or null if they haven't.
  */
 @MappedTable(Users::class)
 @Verifiable(UserVerifier::class)
@@ -113,6 +121,7 @@ data class User(
     val totpEnabledAt: Long? = null,
     val totpLastStep: Long? = null,
     val lastActiveAt: Long? = null,
+    val bio: String? = null,
 )
 
 /** Colors a user is given before picking one. Ink is left out: it reads as no color at all. */
@@ -186,6 +195,27 @@ fun updateColor(id: UUID, color: HabitColor): Boolean = transaction {
  */
 fun setAvatarVersion(id: UUID, version: Long?): Boolean = transaction {
     Users.update({ Users.id eq id }) { it[avatarVersion] = version } > 0
+}
+
+/**
+ * [bio] as it's stored: trimmed, with runs of blank lines kept to one, and null if nothing's left.
+ * A 400 if it's longer than [MAX_BIO].
+ */
+fun normalizeBio(bio: String?): String? {
+    val text =
+        bio?.replace("\r\n", "\n")
+            ?.lines()
+            ?.joinToString("\n") { it.trimEnd() }
+            ?.replace(Regex("\n{3,}"), "\n\n")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+    if (text.length > MAX_BIO) Error.text("bio must be at most $MAX_BIO characters")
+    return text
+}
+
+/** Set [id]'s [bio], or with null clear it. Returns false if the user does not exist. */
+fun updateBio(id: UUID, bio: String?): Boolean = transaction {
+    Users.update({ Users.id eq id }) { it[Users.bio] = bio } > 0
 }
 
 /** Set whether others see [id]'s feed details. Returns false if the user does not exist. */

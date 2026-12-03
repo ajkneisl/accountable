@@ -1,5 +1,5 @@
 // The moderation queue: reports people filed from the app about someone's
-// profile picture or username, and what a moderator can do about each. Only
+// profile picture, username or bio, and what a moderator can do about each. Only
 // admins reach it, after a two-factor code; the server checks both too.
 
 import { useEffect, useState } from "react"
@@ -35,7 +35,32 @@ type View = "open" | "resolved"
 const RESOLUTION_LABEL: Record<ReportResolution, string> = {
     DISMISSED: "Dismissed",
     PICTURE_REMOVED: "Picture removed",
-    USERNAME_RESET: "Username reset"
+    USERNAME_RESET: "Username reset",
+    BIO_CLEARED: "Bio cleared"
+}
+
+const REASON_LABEL: Record<AdminReport["reason"], string> = {
+    AVATAR: "Profile picture",
+    USERNAME: "Username",
+    BIO: "Bio"
+}
+
+/** What a report's take-down does, by what was reported. */
+const TAKE_DOWN: Record<
+    AdminReport["reason"],
+    { action: ReportAction; label: string; noun: string }
+> = {
+    AVATAR: {
+        action: "REMOVE_PICTURE",
+        label: "Remove picture",
+        noun: "picture"
+    },
+    USERNAME: {
+        action: "RESET_USERNAME",
+        label: "Reset username",
+        noun: "username"
+    },
+    BIO: { action: "CLEAR_BIO", label: "Clear bio", noun: "bio" }
 }
 
 /** The picture kept when it was reported; it's behind auth, so it's fetched rather than linked. */
@@ -81,14 +106,18 @@ function KeptPicture({ reportID }: { reportID: string }) {
 }
 
 /**
- * Reports about the same picture or name, in the order they came in. They're
+ * Reports about the same picture, name or bio, in the order they came in. They're
  * answered together (the server closes them all), so they share one card.
  */
 function groupReports(reports: AdminReport[]): AdminReport[][] {
     const groups = new Map<string, AdminReport[]>()
     for (const r of reports) {
         const what =
-            r.reason === "AVATAR" ? r.reportedAvatarVersion : r.reportedUsername
+            r.reason === "AVATAR"
+                ? r.reportedAvatarVersion
+                : r.reason === "BIO"
+                  ? r.reportedBio
+                  : r.reportedUsername
         const key = `${r.reported.userID}:${r.reason}:${what}:${r.resolution ?? ""}`
         const group = groups.get(key)
         if (group) group.push(r)
@@ -117,6 +146,7 @@ function ReportCard({
     const [typed, setTyped] = useState("")
 
     const isPicture = report.reason === "AVATAR"
+    const takeDown = TAKE_DOWN[report.reason]
     const open = report.resolution == null
     const current = report.reported
     const currentPicture = avatarUrl(api, current.userID, current.avatarVersion)
@@ -148,15 +178,18 @@ function ReportCard({
             )
         )
             return
+        if (
+            action === "CLEAR_BIO" &&
+            !confirm(`Clear ${current.username}'s bio?`)
+        )
+            return
         void run(() => resolveReport(api, report.id, action))
     }
 
     return (
         <article className="card flex flex-col gap-4 p-6">
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="chip">
-                    {isPicture ? "Profile picture" : "Username"}
-                </span>
+                <span className="chip">{REASON_LABEL[report.reason]}</span>
                 {!open && report.resolution && (
                     <span
                         className={`chip ${report.resolution === "DISMISSED" ? "" : "!bg-lime-soft !text-lime-ink"}`}
@@ -183,6 +216,13 @@ function ReportCard({
                 {isPicture ? (
                     <div className="flex flex-col gap-1.5">
                         <KeptPicture reportID={report.id} />
+                        <span className="eyebrow">As reported</span>
+                    </div>
+                ) : report.reason === "BIO" ? (
+                    <div className="flex max-w-[420px] flex-col gap-1.5">
+                        <p className="m-0 whitespace-pre-wrap rounded-[10px] bg-bg-sunken px-4 py-3 text-[15px]">
+                            {report.reportedBio}
+                        </p>
                         <span className="eyebrow">As reported</span>
                     </div>
                 ) : (
@@ -229,10 +269,10 @@ function ReportCard({
 
             {open && report.changedSince && (
                 <p className="m-0 rounded-[10px] bg-coral-soft px-4 py-3 text-[13px] text-coral-ink">
-                    They've changed their {isPicture ? "picture" : "username"}{" "}
-                    since this was reported, so it can't be taken down. Dismiss
-                    this report; if the new one is a problem too, someone will
-                    need to report it.
+                    They've changed their {takeDown.noun} since this was
+                    reported, so it can't be taken down. Dismiss this report; if
+                    the new one is a problem too, someone will need to report
+                    it.
                 </p>
             )}
 
@@ -242,11 +282,9 @@ function ReportCard({
                         type="button"
                         className="btn btn-primary btn-sm"
                         disabled={busy || report.changedSince}
-                        onClick={() =>
-                            act(isPicture ? "REMOVE_PICTURE" : "RESET_USERNAME")
-                        }
+                        onClick={() => act(takeDown.action)}
                     >
-                        {isPicture ? "Remove picture" : "Reset username"}
+                        {takeDown.label}
                     </button>
                     <button
                         type="button"

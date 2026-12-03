@@ -142,6 +142,15 @@ suspend fun competitionsFor(userID: UUID): List<Competition> = suspendTransactio
         .map { it.toEntity<Competition>(Competitions) }
 }
 
+/**
+ * True iff [a] and [b] are in at least one competition together: only then can either see the
+ * other's name, picture or profile.
+ */
+suspend fun shareACompetition(a: UUID, b: UUID): Boolean {
+    val theirs = competitionsFor(b).map { it.id }.toSet()
+    return competitionsFor(a).any { it.id in theirs }
+}
+
 /** True iff [userID] is currently a member of [competitionID]. */
 suspend fun isMember(userID: UUID, competitionID: UUID): Boolean = suspendTransaction {
     CompetitionMembers.selectAll()

@@ -36,6 +36,7 @@ import {
     DeleteAccountSheet
 } from "../../features/account/AccountSheets"
 import { useAvatarActions } from "../../features/account/avatar"
+import { openProfile } from "../../features/profile/open"
 import { useHabitPalette } from "../../features/habits/grid"
 import { IntegrationsPanel } from "../../features/integration/IntegrationsPanel"
 import {
@@ -450,6 +451,11 @@ function GeneralTab() {
             <Section title="Account">
                 <Row
                     first
+                    label="Profile"
+                    value={user?.bio ? "View" : "Add a bio"}
+                    onPress={user ? () => openProfile(user.userID) : undefined}
+                />
+                <Row
                     label="Email"
                     value={user?.email ?? "—"}
                     onPress={() => setSheet("email")}

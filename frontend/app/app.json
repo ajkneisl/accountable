@@ -2,14 +2,14 @@
     "expo": {
         "name": "Beacc",
         "slug": "accountable",
-        "version": "1.4.2",
+        "version": "1.5.0",
         "orientation": "portrait",
         "icon": "./assets/icon.png",
         "userInterfaceStyle": "automatic",
         "ios": {
             "supportsTablet": true,
             "bundleIdentifier": "app.umn.acc",
-            "buildNumber": "49",
+            "buildNumber": "51",
             "appleTeamId": "CBL6R6SP6A",
             "associatedDomains": ["applinks:beacc.app"],
             "config": {

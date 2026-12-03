@@ -4,6 +4,7 @@ import api.Cache
 import api.Error
 import auth.Auth
 import features.competition.competitionsFor
+import features.competition.shareACompetition
 import features.habits.HabitColor
 import integrations.api.realignDayBuckets
 import io.ktor.http.HttpStatusCode
@@ -31,6 +32,7 @@ import kotlinx.serialization.Serializable
  * @param feedDetails Whether others see the specifics on their feed cards, or only totals.
  * @param avatarVersion When their profile picture was last set, or null if they have none.
  * @param isAdmin Whether they can moderate on the website.
+ * @param bio What they wrote about themselves for their profile, or null if they haven't.
  */
 @Serializable
 data class SelfResponse(
@@ -43,6 +45,7 @@ data class SelfResponse(
     val feedDetails: Boolean,
     val avatarVersion: Long? = null,
     val isAdmin: Boolean = false,
+    val bio: String? = null,
 )
 
 /** Request body for [PUT /user/timezone]. */
@@ -50,6 +53,32 @@ data class SelfResponse(
 
 /** Request body for [PUT /user/color]. */
 @Serializable data class UpdateColorRequest(val color: HabitColor)
+
+/** Request body for [PUT /user/bio]; null or blank clears it. */
+@Serializable data class UpdateBioRequest(val bio: String? = null)
+
+/** Response to [PUT /user/bio]: the bio as it was stored, or null if it was cleared. */
+@Serializable data class BioResponse(val bio: String? = null)
+
+/**
+ * Someone's profile, as those who share a competition with them (and they themselves) see it.
+ *
+ * @param userID The ID of the user.
+ * @param username The user's username.
+ * @param createdAt When they created their account.
+ * @param color The color that stands for them in competitions.
+ * @param avatarVersion When their profile picture was last set, or null if they have none.
+ * @param bio What they wrote about themselves, or null if they haven't.
+ */
+@Serializable
+data class ProfileResponse(
+    val userID: String,
+    val username: String,
+    val createdAt: Long,
+    val color: HabitColor,
+    val avatarVersion: Long? = null,
+    val bio: String? = null,
+)
 
 /** Request body for [PUT /user/feed-details]. */
 @Serializable data class UpdateFeedDetailsRequest(val enabled: Boolean)
@@ -93,8 +122,19 @@ fun Route.userRoutes() {
                         feedDetails = user.feedDetails,
                         avatarVersion = user.avatarVersion,
                         isAdmin = user.isAdmin,
+                        bio = user.bio,
                     )
                 )
+            }
+
+            put("/bio") {
+                val principal = call.principal<JWTPrincipal>()!!
+                val userID =
+                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+
+                val bio = normalizeBio(call.receive<UpdateBioRequest>().bio)
+                if (!updateBio(userID, bio)) Error.notFound("user")
+                call.respond(BioResponse(bio))
             }
 
             delete {
@@ -174,6 +214,30 @@ fun Route.userRoutes() {
                     )
                 )
             }
+        }
+
+        // GET /api/users/{id}/profile: yours, or that of someone you share a competition with. To
+        // anyone else they don't exist, the same as for reports.
+        get("/users/{id}/profile") {
+            val viewerID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
+                ?: Error.text("invalid token")
+            val userID =
+                call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                    ?: Error.notFound("user")
+
+            val user = findUserByID(userID) ?: Error.notFound("user")
+            if (viewerID != userID && !shareACompetition(viewerID, userID)) Error.notFound("user")
+
+            call.respond(
+                ProfileResponse(
+                    userID = user.id.toString(),
+                    username = user.username,
+                    createdAt = user.createdAt,
+                    color = user.displayColor,
+                    avatarVersion = user.avatarVersion,
+                    bio = user.bio,
+                )
+            )
         }
     }
 }

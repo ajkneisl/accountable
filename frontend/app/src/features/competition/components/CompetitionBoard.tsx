@@ -51,6 +51,7 @@ import {
     memberOnPace,
     paceTarget
 } from "../standings"
+import { openProfile } from "../../profile/open"
 import { MemberRow } from "./MemberRow"
 
 function boardKey(b: {
@@ -330,7 +331,12 @@ function GoalProgress({
                     const pct = Math.min(100, (shown(m) / barScale) * 100)
                     return (
                         <View key={m.userID} className="gap-2">
-                            <View className="flex-row items-center gap-2">
+                            <Pressable
+                                onPress={() => openProfile(m.userID)}
+                                accessibilityRole="button"
+                                accessibilityHint="Opens their profile"
+                                className="flex-row items-center gap-2 active:opacity-70"
+                            >
                                 <Text
                                     numberOfLines={1}
                                     className="flex-shrink text-[14px] font-medium text-ink"
@@ -361,7 +367,7 @@ function GoalProgress({
                                         </>
                                     )}
                                 </Mono>
-                            </View>
+                            </Pressable>
 
                             {states ? (
                                 <DayStrip

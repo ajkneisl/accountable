@@ -1,8 +1,9 @@
 // One member's row on a ranked competition page (standings, leaderboard): their
 // rank in their own color (with a profile picture, the picture ringed in it and
 // the rank on a badge at its corner), their name with a value at the right, and
-// a second line underneath for whatever the page measures them by. Holding
-// someone else's row offers to report their picture or name.
+// a second line underneath for whatever the page measures them by. Pressing a
+// row opens that member's profile; holding someone else's offers to report
+// their picture or name.
 
 import type { ReactNode } from "react"
 import { Pressable, Text, View } from "react-native"
@@ -11,6 +12,7 @@ import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { onMemberFill } from "../colors"
 import { showReportMenu } from "../../moderation/report"
+import { openProfile } from "../../profile/open"
 
 const BADGE = 32
 /** The rank's badge on a picture's corner. */
@@ -51,12 +53,15 @@ export function MemberRow({
         : () => showReportMenu(api, { userID, username, avatarVersion })
     return (
         <Pressable
+            onPress={() => openProfile(userID)}
             onLongPress={report}
+            accessibilityRole="button"
+            accessibilityHint="Opens their profile"
             accessibilityActions={
                 report ? [{ name: "longpress", label: "Report" }] : undefined
             }
             onAccessibilityAction={report}
-            className={`flex-row items-center gap-3.5 px-5 py-4 ${
+            className={`flex-row items-center gap-3.5 px-5 py-4 active:opacity-70 ${
                 divided ? "border-t border-line-2" : ""
             } ${isMe ? "bg-bg-sunken" : ""}`}
         >
