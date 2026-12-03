@@ -196,14 +196,17 @@ suspend fun goalsView(userID: UUID): List<GoalResponse> =
     }
 
 /**
- * The goals of every competition [userID] is in, with [userID]'s own progress against each. Not
- * cached: an owner editing a competition's goals only bumps that competition's cache version, which
- * a per-user entry wouldn't see.
+ * The goals of every competition [userID] is in (or of those [include] picks), with [userID]'s own
+ * progress against each. Not cached: an owner editing a competition's goals only bumps that
+ * competition's cache version, which a per-user entry wouldn't see.
  */
-suspend fun competitionGoalsView(userID: UUID): List<GoalResponse> {
+suspend fun competitionGoalsView(
+    userID: UUID,
+    include: (UUID) -> Boolean = { true },
+): List<GoalResponse> {
     val now = System.currentTimeMillis()
     val zone = zoneOf(userID)
-    return competitionsFor(userID).flatMap { competition ->
+    return competitionsFor(userID).filter { include(it.id) }.flatMap { competition ->
         val source =
             GoalCompetition(
                 competition.id.toString(),

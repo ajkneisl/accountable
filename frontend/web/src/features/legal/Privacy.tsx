@@ -4,7 +4,7 @@ import { ContactLink, LegalPage } from "./LegalPage"
 /** Privacy policy, served at /privacy. */
 export default function Privacy() {
     return (
-        <LegalPage title="Privacy Policy" updated="December 2, 2026">
+        <LegalPage title="Privacy Policy" updated="December 3, 2026">
             <p>
                 Beacc tracks your goals from the apps you already use and lets
                 you compete with friends. This policy explains what we collect
@@ -109,8 +109,11 @@ export default function Privacy() {
                 competition, the other members can see your profile (your
                 username, profile picture, bio and when you joined Beacc), your
                 color, streak, and your progress on that competition's shared
-                goals. They don't see your other goals or your habits. Leaving a
-                competition stops sharing with it.
+                goals. Your profile also shows them this week's progress on your
+                personal goals; to keep those to yourself, turn off "Show on my
+                profile" on your profile. They don't see your habits, or the
+                goals of competitions they aren't in. Leaving a competition
+                stops sharing with it.
             </p>
             <p>
                 <strong>Your feed.</strong> Members of a competition also see

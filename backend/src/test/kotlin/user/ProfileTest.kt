@@ -9,6 +9,10 @@ import features.competition.CompetitionSummary
 import features.competition.Competitions
 import features.competition.CreateCompetitionRequest
 import features.competition.joinCompetition
+import features.competition.upsertCompetitionGoal
+import features.goals.GoalPeriod
+import features.goals.Goals
+import features.goals.upsertGoal
 import features.moderation.ReportAction
 import features.moderation.ReportReason
 import features.moderation.ReportResolution
@@ -30,10 +34,13 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import integrations.AppleStepsTable
+import integrations.GitHubTable
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.Database
@@ -47,6 +54,7 @@ import user.ProfileResponse
 import user.RefreshTokens
 import user.SelfResponse
 import user.UpdateBioRequest
+import user.UpdateProfileGoalsRequest
 import user.Users
 import user.findUserByID
 
@@ -67,7 +75,11 @@ class ProfileTest {
                 CompetitionMembers,
                 CompetitionGoals,
                 UserReports,
+                Goals,
+                AppleStepsTable,
+                GitHubTable,
             )
+            Goals.deleteAll()
             UserReports.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
@@ -96,7 +108,7 @@ class ProfileTest {
     }
 
     /** [owner] starts a competition and [others] join it. */
-    private suspend fun HttpClient.competition(owner: TokenResponse, vararg others: UUID) {
+    private suspend fun HttpClient.competition(owner: TokenResponse, vararg others: UUID): UUID {
         val competition: CompetitionSummary =
             post("/api/competitions") {
                 bearerAuth(owner.accessToken)
@@ -104,6 +116,7 @@ class ProfileTest {
                 setBody(CreateCompetitionRequest("Steps"))
             }.body()
         others.forEach { joinCompetition(it, UUID.fromString(competition.id)) }
+        return UUID.fromString(competition.id)
     }
 
     private suspend fun HttpClient.setBio(token: String, bio: String?): HttpResponse =
@@ -213,4 +226,46 @@ class ProfileTest {
             }
         assertEquals(ReportResolution.BIO_CLEARED, resolved[UserReports.resolution])
     }
+
+    @Test
+    fun `a profile shows personal goals unless hidden, and only shared competitions`() =
+        profileTest { client ->
+            val (olive, _) = client.register("olive")
+            val (milo, miloID) = client.register("milo")
+            val (stan, _) = client.register("stan")
+            val together = client.competition(olive, miloID)
+            val elsewhere = client.competition(stan, miloID)
+            upsertCompetitionGoal(together, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+            upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+            upsertGoal(miloID, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+
+            val seen: ProfileResponse = client.profile(olive.accessToken, miloID).body()
+            assertEquals(true, seen.showsGoals)
+            assertEquals(listOf(5_000L), seen.goals.map { it.target })
+            // Only the competition olive is in; stan's isn't hers to see.
+            assertEquals(listOf(together.toString()), seen.competitionGoals.map { it.competition?.id })
+
+            val off =
+                client.put("/api/user/profile-goals") {
+                    bearerAuth(milo.accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(UpdateProfileGoalsRequest(false))
+                }
+            assertEquals(HttpStatusCode.NoContent, off.status)
+            assertFalse(client.get("/api/user") { bearerAuth(milo.accessToken) }.body<SelfResponse>().profileGoals)
+
+            val hidden: ProfileResponse = client.profile(olive.accessToken, miloID).body()
+            assertFalse(hidden.showsGoals)
+            assertEquals(emptyList(), hidden.goals)
+            assertEquals(1, hidden.competitionGoals.size)
+
+            // Their own profile still shows them everything.
+            val own: ProfileResponse = client.profile(milo.accessToken, miloID).body()
+            assertFalse(own.showsGoals)
+            assertEquals(1, own.goals.size)
+            assertEquals(
+                setOf(together.toString(), elsewhere.toString()),
+                own.competitionGoals.mapNotNull { it.competition?.id }.toSet(),
+            )
+        }
 }

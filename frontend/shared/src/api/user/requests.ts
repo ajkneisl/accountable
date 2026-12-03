@@ -2,6 +2,7 @@ import { request, type ApiConfig } from "../http"
 import type { User } from "../model/user"
 import type { TokenResponse } from "../auth/requests"
 import type { HabitColor } from "../habits/requests"
+import type { Goal } from "../goals/requests"
 
 /**
  * A response to retrieving yourself.
@@ -22,6 +23,8 @@ export interface SelfResponse extends User {
     isAdmin?: boolean
     /** What they wrote about themselves for their profile; absent if they haven't. */
     bio?: string | null
+    /** Whether their personal goals show on their profile; absent from older servers. */
+    profileGoals?: boolean
 }
 
 /** Longest bio the server accepts, in characters. */
@@ -38,6 +41,18 @@ export interface Profile extends User {
     avatarVersion?: number | null
     /** What they wrote about themselves; absent if they haven't. */
     bio?: string | null
+    /** Whether they show their personal goals on their profile; absent from older servers. */
+    showsGoals?: boolean
+    /**
+     * Their personal goals with this week's progress. Empty when they've hidden
+     * them, except on your own profile.
+     */
+    goals?: Goal[]
+    /**
+     * Their progress on the goals of the competitions they share with you (all
+     * of theirs, on your own), each tagged with its competition.
+     */
+    competitionGoals?: Goal[]
 }
 
 /**
@@ -197,6 +212,20 @@ export function updateFeedDetails(
         config,
         "PUT",
         "/user/feed-details",
+        { enabled },
+        { auth: true, expectJson: false }
+    )
+}
+
+/** PUT /api/user/profile-goals — set whether the authenticated user's personal goals show on their profile. */
+export function updateProfileGoals(
+    config: ApiConfig,
+    enabled: boolean
+): Promise<void> {
+    return request(
+        config,
+        "PUT",
+        "/user/profile-goals",
         { enabled },
         { auth: true, expectJson: false }
     )

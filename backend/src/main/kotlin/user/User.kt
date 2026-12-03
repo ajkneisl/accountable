@@ -76,6 +76,9 @@ object Users : Table("users") {
     /** [User.bio] */
     val bio = varchar("bio", MAX_BIO).nullable()
 
+    /** [User.profileGoals] */
+    val profileGoals = bool("profile_goals").default(true)
+
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -103,6 +106,8 @@ const val MAX_BIO = 160
  * @param lastActiveAt When they last used the app or website, to within [Activity]'s interval;
  *   null if not since this was first tracked.
  * @param bio What they wrote about themselves for their profile, or null if they haven't.
+ * @param profileGoals Whether their personal goals show on their profile, to the people they share
+ *   a competition with.
  */
 @MappedTable(Users::class)
 @Verifiable(UserVerifier::class)
@@ -122,6 +127,7 @@ data class User(
     val totpLastStep: Long? = null,
     val lastActiveAt: Long? = null,
     val bio: String? = null,
+    val profileGoals: Boolean = true,
 )
 
 /** Colors a user is given before picking one. Ink is left out: it reads as no color at all. */
@@ -216,6 +222,11 @@ fun normalizeBio(bio: String?): String? {
 /** Set [id]'s [bio], or with null clear it. Returns false if the user does not exist. */
 fun updateBio(id: UUID, bio: String?): Boolean = transaction {
     Users.update({ Users.id eq id }) { it[Users.bio] = bio } > 0
+}
+
+/** Set whether [id]'s personal goals show on their profile. False if the user does not exist. */
+fun updateProfileGoals(id: UUID, enabled: Boolean): Boolean = transaction {
+    Users.update({ Users.id eq id }) { it[Users.profileGoals] = enabled } > 0
 }
 
 /** Set whether others see [id]'s feed details. Returns false if the user does not exist. */
