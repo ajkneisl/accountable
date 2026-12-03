@@ -1,10 +1,10 @@
 // Someone's profile, opened by pressing them on a feed card, a standings or
 // leaderboard row, a goal board or a competition's member list: their picture
-// large, their name, when they joined, and their bio, then how this week is
-// going on their goals: their personal ones, unless they've hidden them, and
-// those of each competition you share. On your own you can change your picture,
-// edit your bio and choose whether others see your personal goals; on anyone
-// else's you can report them.
+// large, their name, when they joined, and their bio, then their recent
+// activity: the home feed with only their updates, plus what their personal
+// goals earned unless they've hidden those. On your own you can change your
+// picture, edit your bio and choose whether others see your personal goals; on
+// anyone else's you can report them.
 //
 // The server only shows a profile to its owner and the people who share a
 // competition with them, which is everyone these are opened from.
@@ -16,7 +16,6 @@ import { useAtom } from "jotai"
 import {
     ApiError,
     getProfile,
-    type Goal,
     type Profile,
     updateProfileGoals,
     useApi
@@ -24,20 +23,18 @@ import {
 import { userAtom } from "../../../auth"
 import { useAvatarActions } from "../../../features/account/avatar"
 import { memberFill, onMemberFill } from "../../../features/competition/colors"
-import {
-    byCompetition,
-    CompetitionHeading
-} from "../../../features/dashboard/components/CompetitionHeading"
-import { GoalCard } from "../../../features/dashboard/components/GoalCard"
-import { goalKey } from "../../../features/dashboard/types"
+import { FeedCard } from "../../../features/feed/FeedCard"
+import { useFeed } from "../../../features/feed/useFeed"
 import { showReportMenu } from "../../../features/moderation/report"
 import { BioSheet } from "../../../features/profile/BioSheet"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { BackBar } from "../../../ui/BackBar"
+import { EmptyState } from "../../../ui/EmptyState"
 import { CameraIcon, PencilIcon } from "../../../ui/icons"
 import { Screen } from "../../../ui/Screen"
 import {
+    Button,
     Card,
     Display,
     ErrorList,
@@ -54,29 +51,6 @@ const JOINED_FMT = new Intl.DateTimeFormat(undefined, {
     day: "numeric"
 })
 
-/** A heading over one of the profile's lists of goals. */
-function SectionTitle({ children }: { children: string }) {
-    return (
-        <Text
-            accessibilityRole="header"
-            className="px-1 text-[17px] font-semibold tracking-tight text-ink"
-        >
-            {children}
-        </Text>
-    )
-}
-
-/** A list of goals, each as on the Goals tab, for this week. */
-function GoalList({ goals }: { goals: Goal[] }) {
-    return (
-        <View className="gap-5">
-            {goals.map((g) => (
-                <GoalCard key={goalKey(g)} goal={g} offset={0} />
-            ))}
-        </View>
-    )
-}
-
 function messageFor(err: unknown): string {
     if (err instanceof ApiError) return err.messages.join(", ")
     if (err instanceof Error) return err.message
@@ -90,6 +64,7 @@ export default function ProfileScreen() {
     const colors = useColors()
     const [user, setUser] = useAtom(userAtom)
     const avatar = useAvatarActions()
+    const feed = useFeed(id)
 
     const [profile, setProfile] = useState<Profile | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -112,9 +87,11 @@ export default function ProfileScreen() {
         }
     }, [api, id])
 
+    const reloadFeed = feed.reload
     useEffect(() => {
         void load()
-    }, [load])
+        void reloadFeed()
+    }, [load, reloadFeed])
 
     // Your own picture can change from here, so it's read from your account,
     // which the picture menu keeps up to date.
@@ -127,10 +104,9 @@ export default function ProfileScreen() {
         if (user) setUser({ ...user, bio: next })
     }
 
-    // Undefined from a server too old to send goals: then there's nothing to show.
+    // Undefined from a server too old to have the setting.
     const showsGoals = profile?.showsGoals
-    const goals = profile?.goals ?? []
-    const groups = byCompetition(profile?.competitionGoals ?? [])
+    const posts = feed.posts ?? []
 
     async function toggleGoals(on: boolean) {
         setGoalsError(null)
@@ -146,7 +122,19 @@ export default function ProfileScreen() {
     }
 
     return (
-        <Screen refreshing={loading} onRefresh={() => void load()}>
+        <Screen
+            refreshing={loading}
+            onRefresh={() => {
+                void load()
+                void feed.reload()
+            }}
+            // More loads as the end comes up, as on Home.
+            onEndReached={
+                feed.hasMore && !feed.loadingMore
+                    ? () => void feed.loadMore()
+                    : undefined
+            }
+        >
             <BackBar />
 
             {!profile ? (
@@ -254,62 +242,72 @@ export default function ProfileScreen() {
                         )}
                     </Card>
 
-                    {showsGoals === undefined ? null : isMe ? (
-                        <View className="mt-2 gap-3">
-                            <SectionTitle>Goals</SectionTitle>
-                            <Card className="gap-1 px-5 py-3.5">
-                                <View className="flex-row items-center gap-4">
-                                    <Text className="flex-1 text-[15px] text-ink">
-                                        Show on my profile
-                                    </Text>
-                                    <Switch
-                                        accessibilityLabel="Show my goals on my profile"
-                                        value={showsGoals}
-                                        onValueChange={(on) =>
-                                            void toggleGoals(on)
-                                        }
-                                        trackColor={{ true: colors.lime }}
-                                    />
-                                </View>
-                                <Text className="text-[13px] leading-[18px] text-ink-3">
-                                    {showsGoals
-                                        ? "People in your competitions can see your personal goals here."
-                                        : "Only you can see your personal goals."}
+                    <Display size={22} className="mt-2">
+                        Recent activity
+                    </Display>
+
+                    {isMe && showsGoals !== undefined && (
+                        <Card className="gap-1 px-5 py-3.5">
+                            <View className="flex-row items-center gap-4">
+                                <Text className="flex-1 text-[15px] text-ink">
+                                    Show my personal goals
                                 </Text>
-                                {goalsError !== null && (
-                                    <View className="pt-2">
-                                        <ErrorList errors={[goalsError]} />
-                                    </View>
-                                )}
-                            </Card>
-                            {goals.length > 0 ? (
-                                <GoalList goals={goals} />
-                            ) : (
-                                <Text className="px-1 text-[14px] text-ink-3">
-                                    You haven't set any personal goals.
-                                </Text>
-                            )}
-                        </View>
-                    ) : showsGoals ? (
-                        goals.length > 0 && (
-                            <View className="mt-2 gap-3">
-                                <SectionTitle>Goals</SectionTitle>
-                                <GoalList goals={goals} />
+                                <Switch
+                                    accessibilityLabel="Show my personal goals on my profile"
+                                    value={showsGoals}
+                                    onValueChange={(on) => void toggleGoals(on)}
+                                    trackColor={{ true: colors.lime }}
+                                />
                             </View>
-                        )
-                    ) : (
-                        <Text className="px-1 text-center text-[14px] text-ink-3">
-                            {profile.username} keeps their personal goals
-                            private.
-                        </Text>
+                            <Text className="text-[13px] leading-[18px] text-ink-3">
+                                {showsGoals
+                                    ? "People in your competitions also see updates from your personal goals here."
+                                    : "People in your competitions only see the updates your competitions share."}
+                            </Text>
+                            {goalsError !== null && (
+                                <View className="pt-2">
+                                    <ErrorList errors={[goalsError]} />
+                                </View>
+                            )}
+                        </Card>
                     )}
 
-                    {groups.map(({ competition, goals }) => (
-                        <View key={competition.id} className="mt-2 gap-3">
-                            <CompetitionHeading competition={competition} />
-                            <GoalList goals={goals} />
+                    {feed.error && posts.length === 0 ? (
+                        <Card className="gap-3 p-5">
+                            <Text className="text-[13px] text-ink-3">
+                                Couldn't load their activity.
+                            </Text>
+                            <Button
+                                label="Try again"
+                                variant="line"
+                                size="sm"
+                                className="self-start"
+                                onPress={() => void feed.reload()}
+                            />
+                        </Card>
+                    ) : feed.posts === null ? (
+                        <View className="items-center py-4">
+                            <Spinner size={20} />
                         </View>
-                    ))}
+                    ) : posts.length === 0 ? (
+                        <EmptyState framed title="No updates yet" />
+                    ) : (
+                        posts.map((post) => (
+                            <FeedCard
+                                key={post.id}
+                                post={post}
+                                mine={isMe}
+                                linksProfile={false}
+                                onToggleLike={() => void feed.toggleLike(post)}
+                            />
+                        ))
+                    )}
+
+                    {feed.loadingMore && (
+                        <View className="items-center py-2">
+                            <Spinner size={20} />
+                        </View>
+                    )}
 
                     {!isMe && (
                         // Centred and on its own, as Leave competition is.

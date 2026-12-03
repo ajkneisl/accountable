@@ -30,6 +30,7 @@ import integrations.LeetCodeTable
 import integrations.RepoCommits
 import integrations.ScreenTime
 import integrations.WorkoutSource
+import integrations.workoutProof
 import integrations.ScreenTimeTable
 import integrations.api.IntegrationTable
 import io.ktor.util.logging.KtorSimpleLogger
@@ -231,6 +232,8 @@ private suspend fun workoutDrafts(
                     row[AppleFitnessWorkouts.durationMin],
                     row[AppleFitnessWorkouts.calories],
                     manual = row[AppleFitnessWorkouts.entrySource] == WorkoutSource.MANUAL,
+                    photoID = row[AppleFitnessWorkouts.photoID]?.toString(),
+                    proof = row.workoutProof(),
                 ),
             happenedAt = minOf(now, happenedAt),
             chips = goals.map { workoutChip(it, upToThisOne, happenedAt, zone) },
@@ -331,11 +334,17 @@ private suspend fun save(
                     .single()[FeedPosts.id]
             } else {
                 val (id, previous) = current
-                // Only real news moves a card: a chip changing on its own doesn't.
+                // Only real news moves a card: a chip changing on its own doesn't, and nor does
+                // proof turning up.
                 if (previous != detail) {
+                    val news =
+                        runCatching {
+                                feedJson.decodeFromString(FeedDetail.serializer(), previous).news()
+                            }
+                            .getOrNull() != draft.detail.news()
                     FeedPosts.update({ FeedPosts.id eq id }) {
                         it[FeedPosts.detail] = detail
-                        it[FeedPosts.lastActivityAt] = now
+                        if (news) it[FeedPosts.lastActivityAt] = now
                     }
                 }
                 id

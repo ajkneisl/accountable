@@ -41,6 +41,9 @@ enum class NotificationKind {
 
     /** As it happens: a step goal is nearly met. Once per goal per day (a weekly goal: per week). */
     STEPS_CLOSE,
+
+    /** As it happens: someone commented on the user's card, or on one they commented on. */
+    FEED_COMMENTS,
 }
 
 /** Which push service a device's token belongs to. */

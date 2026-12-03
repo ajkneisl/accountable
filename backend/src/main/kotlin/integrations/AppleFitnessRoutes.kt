@@ -4,7 +4,9 @@ import api.Cache
 import api.Error
 import features.feed.deleteWorkoutPost
 import features.feed.publishFeed
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.request.contentType
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
@@ -17,16 +19,20 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import notifications.NotificationKind
 import notifications.sendNow
 import notifications.workoutProgress
+import user.ImageKind
+import user.Images
+import user.photoJpeg
+import user.receiveUpload
 
-/**
- * Request body for manually logging a workout. The future iOS bridge will POST the same shape
- * (with `source = APPLE`) once a companion app exists.
- */
+/** What a manually logged workout says, sent as the `workout` field beside its proof photo. */
 @Serializable
 data class LogWorkoutRequest(
     val type: WorkoutType,
@@ -53,12 +59,30 @@ private val WORKOUT_LIST_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(workoutsForDay(userID, dateMs))
 }
 
-/** POST /api/integrations/apple_fitness/workouts — log a workout. */
+private val requestJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * POST /api/integrations/apple_fitness/workouts — log a workout. Multipart: a `workout` field with
+ * a [LogWorkoutRequest] as JSON, and a photo as proof, which is required. An app from before
+ * photos sends plain JSON, and is told to update.
+ */
 private val WORKOUT_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val req = call.receive<LogWorkoutRequest>()
+    if (call.request.contentType().match(ContentType.Application.Json)) {
+        Error.text("Update Beacc to log a workout: it now needs a photo as proof.")
+    }
+    val upload = call.receiveUpload()
+    val req =
+        upload.fields["workout"]
+            ?.let { runCatching { requestJson.decodeFromString<LogWorkoutRequest>(it) }.getOrNull() }
+            ?: Error.text("missing workout")
     if (req.durationMin < 0) Error.text("durationMin must be non-negative")
     if (req.calories < 0) Error.text("calories must be non-negative")
+    val photo = upload.file ?: Error.text("add a photo as proof of your workout")
+    val jpeg = withContext(Dispatchers.IO) { photoJpeg(photo) }
+
+    val photoID = UUID.randomUUID()
+    withContext(Dispatchers.IO) { Images.storage.put(ImageKind.WORKOUT, photoID, jpeg) }
     val workout =
         addWorkout(
             userID = userID,
@@ -66,6 +90,7 @@ private val WORKOUT_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             durationMin = req.durationMin,
             calories = req.calories,
             happenedAt = req.happenedAt ?: System.currentTimeMillis(),
+            photoID = photoID,
         )
     Cache.invalidateUser(userID)
     publishFeed(userID)

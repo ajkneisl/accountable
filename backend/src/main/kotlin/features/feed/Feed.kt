@@ -16,6 +16,7 @@ import integrations.GitHub
 import integrations.LeetCode
 import integrations.LeetCodeSolve
 import integrations.RepoCommits
+import integrations.WorkoutProof
 import integrations.WorkoutType
 import java.util.Locale
 import java.util.UUID
@@ -28,6 +29,7 @@ import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNull
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
@@ -41,6 +43,7 @@ import org.jetbrains.exposed.sql.update
 import user.User
 import user.Users
 import user.displayColor
+import user.findUserByID
 
 /**
  * Sources that post whenever there's activity. The rest (steps, sleep, screen time) accumulate or
@@ -125,6 +128,9 @@ sealed class FeedDetail {
     /** This detail without the specifics, for someone who has turned feed details off. */
     open fun totalsOnly(): FeedDetail = this
 
+    /** What counts as news on the card: a change here moves it up the feed. */
+    open fun news(): FeedDetail = this
+
     /** A short description, for the like notification. */
     abstract fun summary(): String
 }
@@ -175,7 +181,8 @@ data class ChessDetail(val games: Long, val wins: Long, val draws: Long, val los
 /**
  * The first three are null when the actor has turned details off: the card just says they worked
  * out. [manual] stays either way. It counts the same, but it's how competitors can tell the
- * difference, so it isn't one of the details a person can hide.
+ * difference, so it isn't one of the details a person can hide. Nor is the proof: a manual
+ * workout's [photoID], and what a recorded one's [proof] says about it.
  */
 @Serializable
 @SerialName("apple_fitness")
@@ -184,8 +191,13 @@ data class WorkoutDetail(
     val durationMin: Long?,
     val calories: Long?,
     val manual: Boolean = false,
+    val photoID: String? = null,
+    val proof: WorkoutProof? = null,
 ) : FeedDetail() {
-    override fun totalsOnly() = WorkoutDetail(null, null, null, manual)
+    override fun totalsOnly() = WorkoutDetail(null, null, null, manual, photoID, proof)
+
+    /** Proof turning up later, or a photo being taken down, isn't news. */
+    override fun news() = copy(photoID = null, proof = null)
 
     override fun summary() = "workout"
 }
@@ -264,6 +276,10 @@ data class FeedPostView(
     val goals: List<FeedGoalChip>,
     val likeCount: Long,
     val likedByMe: Boolean,
+    /** How many comments [viewer] can see on it. */
+    val commentCount: Long = 0,
+    /** The latest few of them, oldest first, to show under the card. */
+    val comments: List<FeedComment> = emptyList(),
 )
 
 /** A page of the feed. Pass [nextCursor] as `before` for the next; null means that's everything. */
@@ -331,16 +347,80 @@ private fun visibleTo(viewer: UUID, competitions: List<SharedCompetition>): Op<B
     return (rules + (FeedPosts.actorID eq viewer)).compoundOr()
 }
 
-/** One page of [viewer]'s feed, newest activity first. */
+/**
+ * Since when [viewer] may see [actor]'s personal goals on their profile: from when they first
+ * shared a competition, if [actor] shows their personal goals there. Null if they may not, or
+ * [actor] is [viewer], who sees all their own cards anyway.
+ */
+private fun personalGoalsSince(
+    viewer: UUID,
+    actor: User,
+    competitions: List<SharedCompetition>,
+): Long? {
+    if (actor.id == viewer || !actor.profileGoals) return null
+    return competitions
+        .filter { actor.id in it.joinedAt }
+        .minOfOrNull { maxOf(it.joinedAt.getValue(viewer), it.joinedAt.getValue(actor.id)) }
+}
+
+/**
+ * Which of [actor]'s cards [viewer] may see: what their feed shows of them, and from [personalSince]
+ * on, the cards [actor]'s personal goals earned. With no [actor], [viewer]'s whole feed.
+ */
+private fun visibleCondition(
+    viewer: UUID,
+    competitions: List<SharedCompetition>,
+    actor: UUID?,
+    personalSince: Long?,
+): Op<Boolean> {
+    var condition = visibleTo(viewer, competitions)
+    if (actor == null) return condition
+    if (personalSince != null) {
+        val personal =
+            exists(
+                FeedPostGoals.selectAll().where {
+                    (FeedPostGoals.postID eq FeedPosts.id) and FeedPostGoals.competitionID.isNull()
+                }
+            )
+        condition = condition or ((FeedPosts.createdAt greaterEq personalSince) and personal)
+    }
+    return (FeedPosts.actorID eq actor) and condition
+}
+
+/** Everyone whose comments [viewer] may see: themselves and the people they share a competition with. */
+private fun peopleSeenBy(viewer: UUID, competitions: List<SharedCompetition>): Set<UUID> =
+    competitions.flatMap { it.joinedAt.keys }.toSet() + viewer
+
+/** Who made the card [postID], or null if there's no such card. */
+private suspend fun actorOf(postID: UUID): UUID? = suspendTransaction {
+    FeedPosts.select(FeedPosts.actorID)
+        .where { FeedPosts.id eq postID }
+        .firstOrNull()
+        ?.get(FeedPosts.actorID)
+}
+
+/**
+ * One page of [viewer]'s feed, newest activity first. With [actor], only that person's cards, for
+ * their profile: what [viewer]'s feed would show of them, and if they show their personal goals on
+ * their profile, the cards those goals earned too, with the goals on them. With [postID], just that
+ * card, if [viewer] could see it on its actor's profile.
+ */
 suspend fun feedFor(
     viewer: UUID,
     before: FeedCursor?,
     limit: Int,
     sources: Set<String>? = null,
+    actor: UUID? = null,
+    postID: UUID? = null,
 ): FeedResponse {
+    val actor = actor ?: postID?.let { actorOf(it) ?: return FeedResponse(emptyList(), null) }
     val competitions = sharedCompetitions(viewer)
+    val personalSince =
+        actor?.let { findUserByID(it) }?.let { personalGoalsSince(viewer, it, competitions) }
+    val seen = peopleSeenBy(viewer, competitions)
     return suspendTransaction {
-        var condition = visibleTo(viewer, competitions)
+        var condition = visibleCondition(viewer, competitions, actor, personalSince)
+        if (postID != null) condition = condition and (FeedPosts.id eq postID)
         // Only the sources the asking app can draw a card for; null is all of them.
         if (sources != null) condition = condition and (FeedPosts.integration inList sources)
         if (before != null) {
@@ -374,6 +454,8 @@ suspend fun feedFor(
             FeedLikes.selectAll()
                 .where { (FeedLikes.postID inList ids) and (FeedLikes.active eq true) }
                 .groupBy({ it[FeedLikes.postID] }) { it[FeedLikes.userID] }
+        val actors = page.associate { it[FeedPosts.id] to it[FeedPosts.actorID] }
+        val comments = commentsOn(ids, seen, viewer, actors)
 
         FeedResponse(
             posts =
@@ -410,7 +492,7 @@ suspend fun feedFor(
                                         chip[FeedPostGoals.period],
                                     )
                                 val visible =
-                                    if (competitionID == null) mine
+                                    if (competitionID == null) mine || personalSince != null
                                     else competition != null && key in competition.goalKeys
                                 if (!visible) return@mapNotNull null
                                 FeedGoalChip(
@@ -427,6 +509,8 @@ suspend fun feedFor(
                             },
                         likeCount = likes[id].orEmpty().size.toLong(),
                         likedByMe = viewer in likes[id].orEmpty(),
+                        commentCount = comments[id].orEmpty().size.toLong(),
+                        comments = comments[id].orEmpty().takeLast(PREVIEW_COMMENTS),
                     )
                 },
             nextCursor =
@@ -460,14 +544,25 @@ data class LikeResult(
     val detail: FeedDetail,
 )
 
-private fun notVisible(): Nothing = throw Error("That post does not exist.", 404)
+internal fun notVisible(): Nothing = throw Error("That post does not exist.", 404)
 
-/** The post's actor and detail if [viewer] may see it; otherwise a 404, whether it exists or not. */
-private suspend fun requireVisible(viewer: UUID, postID: UUID): Pair<UUID, FeedDetail> {
+/** [viewer] and everyone they share a competition with: whose comments they may see. */
+internal suspend fun seenBy(viewer: UUID): Set<UUID> = peopleSeenBy(viewer, sharedCompetitions(viewer))
+
+/**
+ * The post's actor and detail if [viewer] may see it, on the feed or on its actor's profile;
+ * otherwise a 404, whether it exists or not.
+ */
+internal suspend fun requireVisible(viewer: UUID, postID: UUID): Pair<UUID, FeedDetail> {
+    val actor = actorOf(postID) ?: notVisible()
     val competitions = sharedCompetitions(viewer)
+    val personalSince = findUserByID(actor)?.let { personalGoalsSince(viewer, it, competitions) }
     return suspendTransaction {
         FeedPosts.selectAll()
-            .where { (FeedPosts.id eq postID) and visibleTo(viewer, competitions) }
+            .where {
+                (FeedPosts.id eq postID) and
+                    visibleCondition(viewer, competitions, actor, personalSince)
+            }
             .limit(1)
             .firstOrNull()
             ?.let {

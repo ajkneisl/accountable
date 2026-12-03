@@ -1,0 +1,324 @@
+// An update's comments, opened from its comment button or the comments under
+// it: the card, every comment on it oldest first, and a box at the bottom to
+// write one. Holding a comment offers to delete it (your own, or any on your
+// card) or report it. The feeds behind are told what changed, so the card
+// shows the same count there.
+//
+// The server only shows a card, and a comment, to the people who could see it
+// on the feed or its author's profile.
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import {
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    ScrollView,
+    Text,
+    TextInput,
+    View
+} from "react-native"
+import { useLocalSearchParams } from "expo-router"
+import { useAtomValue } from "jotai"
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
+import {
+    addComment,
+    ApiError,
+    type FeedComment,
+    type FeedPost,
+    getComments,
+    likeFeedPost,
+    MAX_COMMENT,
+    unlikeFeedPost,
+    useApi
+} from "@shared/index"
+import { userAtom } from "../../../auth"
+import { memberFill, onMemberFill } from "../../../features/competition/colors"
+import {
+    commentsChanged,
+    showCommentMenu
+} from "../../../features/feed/comments"
+import { FeedCard } from "../../../features/feed/FeedCard"
+import { openProfile } from "../../../features/profile/open"
+import { useColors, useScheme } from "../../../theme"
+import { Avatar } from "../../../ui/Avatar"
+import { BackBar } from "../../../ui/BackBar"
+import { SendIcon } from "../../../ui/icons"
+import { Display, ErrorList, Spinner } from "../../../ui/primitives"
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+const DATE_FMT = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric"
+})
+
+/** "now", "5m", "3h", "2d", or a date past a week. */
+function ago(at: number): string {
+    const since = Date.now() - at
+    if (since < MINUTE_MS) return "now"
+    if (since < HOUR_MS) return `${Math.floor(since / MINUTE_MS)}m`
+    if (since < DAY_MS) return `${Math.floor(since / HOUR_MS)}h`
+    if (since < 7 * DAY_MS) return `${Math.floor(since / DAY_MS)}d`
+    return DATE_FMT.format(new Date(at))
+}
+
+function messageFor(err: unknown): string {
+    if (err instanceof ApiError) return err.messages.join(", ")
+    if (err instanceof Error) return err.message
+    return "Something went wrong"
+}
+
+/** One comment: who, how long ago, and what they said. */
+function CommentRow({
+    comment,
+    onMenu
+}: {
+    comment: FeedComment
+    onMenu: () => void
+}) {
+    const scheme = useScheme()
+    const fill = memberFill(comment.author.color, scheme)
+    return (
+        <Pressable
+            onLongPress={onMenu}
+            accessibilityActions={[{ name: "longpress", label: "More" }]}
+            onAccessibilityAction={onMenu}
+            className="flex-row gap-3 py-2.5"
+        >
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${comment.author.username}'s profile`}
+                onPress={() => openProfile(comment.author.userID)}
+                hitSlop={4}
+                className="active:opacity-70"
+            >
+                <Avatar
+                    userID={comment.author.userID}
+                    username={comment.author.username}
+                    avatarVersion={comment.author.avatarVersion}
+                    fill={fill}
+                    onFill={onMemberFill(fill, scheme)}
+                    size={32}
+                />
+            </Pressable>
+            <View className="flex-1 gap-0.5">
+                <Text className="text-[13px] text-ink-3">
+                    <Text className="font-semibold text-ink">
+                        {comment.author.username}
+                    </Text>
+                    {"  "}
+                    {ago(comment.createdAt)}
+                </Text>
+                <Text className="text-[15px] leading-[21px] text-ink">
+                    {comment.text}
+                </Text>
+            </View>
+        </Pressable>
+    )
+}
+
+export default function PostScreen() {
+    const { id, compose } = useLocalSearchParams<{
+        id: string
+        compose?: string
+    }>()
+    const api = useApi()
+    const colors = useColors()
+    const insets = useSafeAreaInsets()
+    const user = useAtomValue(userAtom)
+    const input = useRef<TextInput>(null)
+    const scroll = useRef<ScrollView>(null)
+
+    const [post, setPost] = useState<FeedPost | null>(null)
+    const [comments, setComments] = useState<FeedComment[]>([])
+    const [error, setError] = useState<string | null>(null)
+    const [draft, setDraft] = useState("")
+    const [sending, setSending] = useState(false)
+    const [sendError, setSendError] = useState<string | null>(null)
+
+    const load = useCallback(async () => {
+        if (!id) return
+        try {
+            const res = await getComments(api, id)
+            setPost(res.post)
+            setComments(res.comments)
+            setError(null)
+            commentsChanged({ postID: id, comments: res.comments })
+        } catch (err) {
+            setError(messageFor(err))
+        }
+    }, [api, id])
+
+    useEffect(() => {
+        void load()
+    }, [load])
+
+    // Opened from the comment button: straight to writing one.
+    useEffect(() => {
+        if (compose === "1" && post) input.current?.focus()
+    }, [compose, post])
+
+    function changed(next: FeedComment[]) {
+        setComments(next)
+        if (id) commentsChanged({ postID: id, comments: next })
+    }
+
+    async function send() {
+        const text = draft.trim()
+        if (!id || !text || sending) return
+        setSending(true)
+        setSendError(null)
+        try {
+            const comment = await addComment(api, id, text)
+            setDraft("")
+            changed([...comments, comment])
+            requestAnimationFrame(() =>
+                scroll.current?.scrollToEnd({ animated: true })
+            )
+        } catch (err) {
+            setSendError(messageFor(err))
+        } finally {
+            setSending(false)
+        }
+    }
+
+    async function toggleLike() {
+        if (!post) return
+        const liked = !post.likedByMe
+        const before = post
+        setPost({
+            ...post,
+            likedByMe: liked,
+            likeCount: post.likeCount + (liked ? 1 : -1)
+        })
+        try {
+            const result = await (liked ? likeFeedPost : unlikeFeedPost)(
+                api,
+                post.id
+            )
+            setPost((p) => (p ? { ...p, ...result } : p))
+        } catch {
+            setPost(before)
+        }
+    }
+
+    const canSend = draft.trim().length > 0 && !sending
+
+    return (
+        <SafeAreaView edges={["top"]} className="flex-1 bg-bg">
+            <KeyboardAvoidingView
+                className="flex-1"
+                behavior={Platform.OS === "ios" ? "padding" : undefined}
+            >
+                <ScrollView
+                    ref={scroll}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerClassName="gap-5 px-5 pb-6 pt-4"
+                >
+                    <BackBar />
+
+                    {!post ? (
+                        error ? (
+                            <View className="gap-3 pt-6">
+                                <Display size={28}>Update unavailable</Display>
+                                <ErrorList errors={[error]} />
+                            </View>
+                        ) : (
+                            <View className="items-center pt-16">
+                                <Spinner size={20} />
+                            </View>
+                        )
+                    ) : (
+                        <>
+                            <FeedCard
+                                post={{
+                                    ...post,
+                                    commentCount: comments.length
+                                }}
+                                mine={post.actor.userID === user?.userID}
+                                onToggleLike={() => void toggleLike()}
+                                onComment={() => input.current?.focus()}
+                                showComments={false}
+                            />
+
+                            {comments.length === 0 ? (
+                                <Text className="px-1 text-center text-[14px] text-ink-3">
+                                    No comments yet. Say something nice.
+                                </Text>
+                            ) : (
+                                <View className="px-1">
+                                    {comments.map((c) => (
+                                        <CommentRow
+                                            key={c.id}
+                                            comment={c}
+                                            onMenu={() =>
+                                                showCommentMenu(
+                                                    api,
+                                                    post.id,
+                                                    c,
+                                                    user?.userID,
+                                                    () =>
+                                                        changed(
+                                                            comments.filter(
+                                                                (o) =>
+                                                                    o.id !==
+                                                                    c.id
+                                                            )
+                                                        )
+                                                )
+                                            }
+                                        />
+                                    ))}
+                                </View>
+                            )}
+                        </>
+                    )}
+                </ScrollView>
+
+                {post && (
+                    <View
+                        style={{ paddingBottom: Math.max(insets.bottom, 10) }}
+                        className="gap-2 border-t border-line-2 bg-bg px-4 pt-2.5"
+                    >
+                        {sendError !== null && (
+                            <ErrorList errors={[sendError]} />
+                        )}
+                        <View className="flex-row items-end gap-2.5">
+                            <TextInput
+                                ref={input}
+                                value={draft}
+                                onChangeText={setDraft}
+                                placeholder="Add a comment"
+                                placeholderTextColor={colors.ink3}
+                                multiline
+                                maxLength={MAX_COMMENT}
+                                accessibilityLabel="Comment"
+                                style={{ maxHeight: 120 }}
+                                className="flex-1 rounded-[20px] bg-bg-sunken px-4 pb-2.5 pt-2.5 text-[16px] text-ink"
+                            />
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Send comment"
+                                accessibilityState={{ disabled: !canSend }}
+                                disabled={!canSend}
+                                onPress={() => void send()}
+                                hitSlop={6}
+                                className={`h-10 w-10 items-center justify-center rounded-full bg-ink ${
+                                    canSend ? "" : "opacity-30"
+                                }`}
+                            >
+                                {sending ? (
+                                    <Spinner size={16} />
+                                ) : (
+                                    <SendIcon color={colors.bg} size={20} />
+                                )}
+                            </Pressable>
+                        </View>
+                    </View>
+                )}
+            </KeyboardAvoidingView>
+        </SafeAreaView>
+    )
+}

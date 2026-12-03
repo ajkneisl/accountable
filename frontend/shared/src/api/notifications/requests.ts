@@ -9,6 +9,7 @@ import { request, type ApiConfig } from "../http"
  * - COMPETITION_STANDINGS: 1pm Tuesday to Sunday, where they stand this week
  * - WORKOUT_PROGRESS: as it happens, workout goal progress after a workout
  * - STEPS_CLOSE: as it happens, a step goal is nearly met
+ * - FEED_COMMENTS: as it happens, a comment on their update, or one they commented on
  */
 export type NotificationKind =
     | "GOALS_STATUS"
@@ -18,6 +19,7 @@ export type NotificationKind =
     | "COMPETITION_STANDINGS"
     | "WORKOUT_PROGRESS"
     | "STEPS_CLOSE"
+    | "FEED_COMMENTS"
 
 export interface NotificationSettings {
     /** Whether each kind is on; every kind is present in a response. */

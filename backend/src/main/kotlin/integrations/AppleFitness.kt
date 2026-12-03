@@ -12,14 +12,20 @@ import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.ReferenceOption
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.statements.UpdateBuilder
+import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.upsert
+import org.slf4j.LoggerFactory
+import user.ImageKind
+import user.Images
 import user.Users
 import user.zoneOf
 
@@ -79,8 +85,80 @@ object AppleFitnessWorkouts : Table("apple_fitness_workouts") {
     val entrySource = enumerationByName("entry_source", 16, WorkoutSource::class)
     val createdAt = long("created_at").clientDefault { System.currentTimeMillis() }
 
+    /** The proof photo of a manual workout, stored under [ImageKind.WORKOUT]; null if none. */
+    val photoID = uuid("photo_id").nullable()
+
+    /** [WorkoutProof.heartRateAvg] */
+    val heartRateAvg = long("heart_rate_avg").nullable()
+
+    /** [WorkoutProof.heartRateMax] */
+    val heartRateMax = long("heart_rate_max").nullable()
+
+    /** [WorkoutProof.distanceMeters] */
+    val distanceMeters = long("distance_meters").nullable()
+
+    /** [WorkoutProof.device] */
+    val device = varchar("device", MAX_PROOF_TEXT).nullable()
+
+    /** [WorkoutProof.sourceApp] */
+    val sourceApp = varchar("source_app", MAX_PROOF_TEXT).nullable()
+
     override val primaryKey = PrimaryKey(id)
 }
+
+/** Longest device or app name kept with a workout. */
+const val MAX_PROOF_TEXT = 64
+
+/**
+ * What a recorded workout carries to show it really happened, as Apple Health or Health Connect
+ * recorded it. Every field is optional: an iPhone without a watch records no heart rate, and a
+ * strength workout has no distance.
+ *
+ * @param heartRateAvg Average heart rate over the workout, in beats per minute.
+ * @param heartRateMax Highest heart rate during it, in beats per minute.
+ * @param distanceMeters How far it covered.
+ * @param device What recorded it, such as "Apple Watch".
+ * @param sourceApp The app that recorded it, such as "Workout" or "Strava".
+ */
+@Serializable
+data class WorkoutProof(
+    val heartRateAvg: Long? = null,
+    val heartRateMax: Long? = null,
+    val distanceMeters: Long? = null,
+    val device: String? = null,
+    val sourceApp: String? = null,
+) {
+    /** This proof with anything implausible dropped and names trimmed; null if nothing's left. */
+    fun cleaned(): WorkoutProof? {
+        fun bpm(v: Long?) = v?.takeIf { it in 25..250 }
+        fun text(v: String?) = v?.trim()?.take(MAX_PROOF_TEXT)?.takeIf { it.isNotEmpty() }
+        val avg = bpm(heartRateAvg)
+        val max = bpm(heartRateMax)?.takeIf { avg == null || it >= avg }
+        val proof =
+            WorkoutProof(
+                heartRateAvg = avg,
+                heartRateMax = max,
+                distanceMeters = distanceMeters?.takeIf { it in 1..MAX_WORKOUT_METERS },
+                device = text(device),
+                sourceApp = text(sourceApp),
+            )
+        return proof.takeIf { it != WorkoutProof() }
+    }
+}
+
+/** Farther than any one workout plausibly goes: 1,000 km. */
+private const val MAX_WORKOUT_METERS = 1_000_000L
+
+/** The proof stored on a workout row, or null if it has none. */
+fun ResultRow.workoutProof(): WorkoutProof? =
+    WorkoutProof(
+            heartRateAvg = this[AppleFitnessWorkouts.heartRateAvg],
+            heartRateMax = this[AppleFitnessWorkouts.heartRateMax],
+            distanceMeters = this[AppleFitnessWorkouts.distanceMeters],
+            device = this[AppleFitnessWorkouts.device],
+            sourceApp = this[AppleFitnessWorkouts.sourceApp],
+        )
+        .takeIf { it != WorkoutProof() }
 
 /**
  * HealthKit workout UUIDs already imported for a user, so re-syncing never duplicates a workout.
@@ -106,7 +184,10 @@ object AppleFitnessTable : IntegrationTable("integrations_apple_fitness") {
     val workouts = long("workouts")
 }
 
-/** A single workout as returned to the frontend. */
+/**
+ * A single workout as returned to the frontend. [photoID] is a manual workout's proof photo, for
+ * its URL; [proof] is what a recorded one carries.
+ */
 @Serializable
 data class WorkoutResponse(
     val id: String,
@@ -115,6 +196,8 @@ data class WorkoutResponse(
     val calories: Long,
     val happenedAt: Long,
     val source: WorkoutSource,
+    val photoID: String? = null,
+    val proof: WorkoutProof? = null,
 )
 
 object AppleFitness : Integration<AppleFitness.AppleFitnessData> {
@@ -233,6 +316,7 @@ suspend fun addWorkout(
     calories: Long,
     happenedAt: Long,
     source: WorkoutSource = WorkoutSource.MANUAL,
+    photoID: UUID? = null,
 ): WorkoutResponse {
     ensureAppleFitnessEnabled(userID)
     val zone = zoneOf(userID)
@@ -248,10 +332,19 @@ suspend fun addWorkout(
             it[AppleFitnessWorkouts.durationMin] = durationMin
             it[AppleFitnessWorkouts.calories] = calories
             it[AppleFitnessWorkouts.entrySource] = source
+            it[AppleFitnessWorkouts.photoID] = photoID
         }
     }
     AppleFitness.refresh(userID, dayStart)
-    return WorkoutResponse(id.toString(), type, durationMin, calories, happenedAt, source)
+    return WorkoutResponse(
+        id.toString(),
+        type,
+        durationMin,
+        calories,
+        happenedAt,
+        source,
+        photoID?.toString(),
+    )
 }
 
 /** One HealthKit workout handed to [importWorkouts]. */
@@ -263,13 +356,16 @@ data class ImportedWorkout(
     val durationMin: Long,
     val calories: Long,
     val happenedAt: Long,
+    /** Heart rate and the like, as Health recorded them; absent from apps before proof existed. */
+    val proof: WorkoutProof? = null,
 )
 
 /**
  * Import Apple Health workouts for [userID]. One whose [ImportedWorkout.externalID] was imported
  * before isn't added again, but its stored type is corrected if the app now recognizes it
- * differently (e.g. it was imported as OTHER before that type existed). A workout the user deleted
- * stays deleted. Refreshes the day-rollup once per day with a new workout.
+ * differently (e.g. it was imported as OTHER before that type existed), and it gains its proof if
+ * it was imported without any. A workout the user deleted stays deleted. Refreshes the day-rollup
+ * once per day with a new workout.
  */
 suspend fun importWorkoutsDetailed(userID: UUID, workouts: List<ImportedWorkout>): WorkoutImport {
     if (workouts.isEmpty()) return WorkoutImport(emptyList(), 0)
@@ -297,6 +393,19 @@ suspend fun importWorkoutsDetailed(userID: UUID, workouts: List<ImportedWorkout>
                 }) {
                     it[AppleFitnessWorkouts.type] = w.type
                 }
+            // Proof only fills in a workout that has none, so re-sending the same one is a no-op.
+            val proof = w.proof?.cleaned() ?: return@forEach
+            retyped +=
+                AppleFitnessWorkouts.update({
+                    (AppleFitnessWorkouts.id eq workoutID) and
+                        AppleFitnessWorkouts.heartRateAvg.isNull() and
+                        AppleFitnessWorkouts.heartRateMax.isNull() and
+                        AppleFitnessWorkouts.distanceMeters.isNull() and
+                        AppleFitnessWorkouts.device.isNull() and
+                        AppleFitnessWorkouts.sourceApp.isNull()
+                }) {
+                    it.setProof(proof)
+                }
         }
 
         fresh.forEach { w ->
@@ -310,6 +419,7 @@ suspend fun importWorkoutsDetailed(userID: UUID, workouts: List<ImportedWorkout>
                 it[AppleFitnessWorkouts.durationMin] = w.durationMin
                 it[AppleFitnessWorkouts.calories] = w.calories
                 it[AppleFitnessWorkouts.entrySource] = WorkoutSource.APPLE
+                w.proof?.cleaned()?.let { proof -> it.setProof(proof) }
             }
             AppleHealthImports.insert {
                 it[AppleHealthImports.userID] = userID
@@ -324,18 +434,29 @@ suspend fun importWorkoutsDetailed(userID: UUID, workouts: List<ImportedWorkout>
     return WorkoutImport(fresh, retyped)
 }
 
+private fun UpdateBuilder<*>.setProof(proof: WorkoutProof) {
+    this[AppleFitnessWorkouts.heartRateAvg] = proof.heartRateAvg
+    this[AppleFitnessWorkouts.heartRateMax] = proof.heartRateMax
+    this[AppleFitnessWorkouts.distanceMeters] = proof.distanceMeters
+    this[AppleFitnessWorkouts.device] = proof.device
+    this[AppleFitnessWorkouts.sourceApp] = proof.sourceApp
+}
+
 /** [importWorkoutsDetailed], for callers that only need how many workouts were added or retyped. */
 suspend fun importWorkouts(userID: UUID, workouts: List<ImportedWorkout>): Int =
     importWorkoutsDetailed(userID, workouts).changed
 
-/** What an import did: the workouts that were new, and how many known ones changed type. */
+/** What an import did: the workouts that were new, and how many known ones changed type or gained proof. */
 data class WorkoutImport(val added: List<ImportedWorkout>, val retyped: Int) {
     val changed: Int
         get() = added.size + retyped
 }
 
-/** Remove a workout owned by [userID]. Returns true if it existed. */
+private val log = LoggerFactory.getLogger("integrations.AppleFitness")
+
+/** Remove a workout owned by [userID], and its photo. Returns true if it existed. */
 suspend fun removeWorkout(userID: UUID, workoutID: UUID): Boolean {
+    var photoID: UUID? = null
     val happenedAt: Long? = suspendTransaction {
         val row =
             AppleFitnessWorkouts.selectAll()
@@ -346,6 +467,7 @@ suspend fun removeWorkout(userID: UUID, workoutID: UUID): Boolean {
                 .limit(1)
                 .firstOrNull() ?: return@suspendTransaction null
         val ts = row[AppleFitnessWorkouts.happenedAt]
+        photoID = row[AppleFitnessWorkouts.photoID]
         AppleFitnessWorkouts.deleteWhere {
             it.run {
                 (AppleFitnessWorkouts.id eq workoutID) and
@@ -355,6 +477,10 @@ suspend fun removeWorkout(userID: UUID, workoutID: UUID): Boolean {
         ts
     }
     if (happenedAt == null) return false
+    photoID?.let { id ->
+        runCatching { Images.storage.delete(ImageKind.WORKOUT, id) }
+            .onFailure { log.warn("couldn't delete the photo of workout {}", workoutID, it) }
+    }
     // Re-bucket from happened_at in the current zone rather than the event's frozen day_start.
     AppleFitness.refresh(userID, startOfDay(happenedAt, zoneOf(userID)))
     return true
@@ -416,7 +542,42 @@ suspend fun workoutsForDay(userID: UUID, date: Long): List<WorkoutResponse> {
                     calories = it[AppleFitnessWorkouts.calories],
                     happenedAt = it[AppleFitnessWorkouts.happenedAt],
                     source = it[AppleFitnessWorkouts.entrySource],
+                    photoID = it[AppleFitnessWorkouts.photoID]?.toString(),
+                    proof = it.workoutProof(),
                 )
             }
     }
+}
+
+/** The proof photos of [userID]'s workouts, to delete along with their account. */
+fun workoutPhotosOf(userID: UUID): List<UUID> = transaction {
+    AppleFitnessWorkouts.select(AppleFitnessWorkouts.photoID)
+        .where { (AppleFitnessWorkouts.userID eq userID) and AppleFitnessWorkouts.photoID.isNotNull() }
+        .mapNotNull { it[AppleFitnessWorkouts.photoID] }
+}
+
+/**
+ * Take down the proof photo [photoID], for a moderator. Returns the workout's owner, whose cards
+ * need republishing, or null if no workout has that photo any more.
+ */
+suspend fun removeWorkoutPhoto(photoID: UUID): UUID? {
+    val owner = suspendTransaction {
+        val row =
+            AppleFitnessWorkouts.selectAll()
+                .where { AppleFitnessWorkouts.photoID eq photoID }
+                .limit(1)
+                .firstOrNull() ?: return@suspendTransaction null
+        AppleFitnessWorkouts.update({ AppleFitnessWorkouts.photoID eq photoID }) {
+            it[AppleFitnessWorkouts.photoID] = null
+        }
+        row[AppleFitnessWorkouts.userID]
+    }
+    runCatching { Images.storage.delete(ImageKind.WORKOUT, photoID) }
+        .onFailure { log.warn("couldn't delete workout photo {}", photoID, it) }
+    return owner
+}
+
+/** Whether a workout still has the proof photo [photoID]. */
+suspend fun workoutPhotoExists(photoID: UUID): Boolean = suspendTransaction {
+    AppleFitnessWorkouts.selectAll().where { AppleFitnessWorkouts.photoID eq photoID }.limit(1).any()
 }

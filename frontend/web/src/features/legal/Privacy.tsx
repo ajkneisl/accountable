@@ -26,9 +26,13 @@ export default function Privacy() {
                 distance for each day, how long you slept each night (the time
                 actually asleep), and your workouts (their type, when each
                 happened, how long it lasted, and the active calories burned).
-                We don't read routes, locations, heart rate or any other health
-                data. You choose which categories to allow, and you can revoke
-                access at any time in the Health app or in Health Connect.
+                For workouts from the last week, it also sends what shows they
+                happened: your average and highest heart rate during the
+                workout, its distance, and the device and app that recorded it.
+                We don't read routes, locations, or your heart rate outside a
+                workout, or any other health data. You choose which categories
+                to allow, and you can revoke access at any time in the Health
+                app or in Health Connect.
             </p>
             <p>
                 On Android, Health Connect can't tell the app when new data
@@ -60,6 +64,17 @@ export default function Privacy() {
                 <strong>Your bio.</strong> If you write one for your profile, we
                 store it until you change or clear it. Anyone in a competition
                 with you can see it.
+            </p>
+            <p>
+                <strong>Workout photos.</strong> A workout you log yourself
+                needs a photo as proof, taken with your camera or chosen from
+                your photos. We store a resized copy without its metadata (such
+                as where it was taken) until you delete the workout. The app
+                only uses your camera or photos when you choose to.
+            </p>
+            <p>
+                <strong>Comments.</strong> The comments you write on updates,
+                until you or the update's owner delete them.
             </p>
             <p>
                 <strong>What you create.</strong> Your goals, habits and the
@@ -109,10 +124,10 @@ export default function Privacy() {
                 competition, the other members can see your profile (your
                 username, profile picture, bio and when you joined Beacc), your
                 color, streak, and your progress on that competition's shared
-                goals. Your profile also shows them this week's progress on your
-                personal goals; to keep those to yourself, turn off "Show on my
-                profile" on your profile. They don't see your habits, or the
-                goals of competitions they aren't in. Leaving a competition
+                goals. Your profile also shows them your updates from your
+                personal goals; to keep those to yourself, turn off "Show my
+                personal goals" on your profile. They don't see your habits, or
+                the goals of competitions they aren't in. Leaving a competition
                 stops sharing with it.
             </p>
             <p>
@@ -123,15 +138,24 @@ export default function Privacy() {
                 problems you solved, your Chess.com games, a workout's type,
                 length, calories and whether you logged it yourself, or your
                 total steps, distance, sleep or screen time when you meet a
-                goal. They can like your updates, and you'll see how many likes
-                you got. To show them only totals, turn off "Show details in the
-                feed" in Settings.
+                goal. A workout's update also shows its proof: the photo of one
+                you logged yourself, or the heart rate, distance, device and app
+                recorded with one from Apple Health or Health Connect. To show
+                them only totals, turn off "Show details in the feed" in
+                Settings; the proof still shows, since it's how they know a
+                workout happened.
+            </p>
+            <p>
+                <strong>Likes and comments.</strong> Anyone who can see an
+                update can like it or comment on it, and see its comments from
+                the people they share a competition with. You'll see how many
+                likes you got.
             </p>
             <p>
                 <strong>Reports.</strong> If you report someone's profile
-                picture, username or bio, we keep the report, what was reported
-                and who sent it, so we can review it. The person you report
-                isn't told who reported them.
+                picture, username, bio, comment or workout photo, we keep the
+                report, a copy of what was reported and who sent it, so we can
+                review it. The person you report isn't told who reported them.
             </p>
             <p>
                 <strong>Service providers.</strong> We host Beacc on Amazon Web

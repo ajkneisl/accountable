@@ -62,6 +62,7 @@ import user.Users
 import user.findUserByID
 import user.setAvatarVersion
 import user.Activity
+import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPosts
 import features.goals.GoalPeriod
@@ -99,11 +100,13 @@ class AdminTest {
                 HabitCheckins,
                 FeedPosts,
                 FeedLikes,
+                FeedComments,
                 UserIntegrations,
                 PushDevices,
             )
             PushDevices.deleteAll()
             UserIntegrations.deleteAll()
+            FeedComments.deleteAll()
             FeedLikes.deleteAll()
             FeedPosts.deleteAll()
             HabitCheckins.deleteAll()

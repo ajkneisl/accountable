@@ -17,11 +17,14 @@ enum class ImageKind(val folder: String) {
     /** A competition's picture, by competition ID. */
     COMPETITION("competitions"),
 
-    /** A copy of a reported profile picture, by report ID; never served. */
+    /** A copy of a reported picture or photo, by report ID; never served. */
     REPORT("reports"),
+
+    /** A manual workout's proof photo, by its own random ID. */
+    WORKOUT("workouts"),
 }
 
-/** Where pictures are kept: one JPEG per user or competition, replaced on each upload. */
+/** Where pictures are kept: one JPEG per user, competition or workout, replaced on each upload. */
 interface ImageStorage {
     fun put(kind: ImageKind, id: UUID, jpeg: ByteArray)
 

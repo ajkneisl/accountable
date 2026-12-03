@@ -1,11 +1,15 @@
 // Add workout sheet — logs a workout Apple Health didn't catch. It counts the same
 // as an imported one, and shows as manual on the feed and in the day's workouts.
+// It needs a photo as proof, which competitors see on its card.
 
 import { useState } from "react"
-import { Text, View } from "react-native"
+import { Image, Pressable, Text, View } from "react-native"
 import { ApiError, logWorkout, useApi, type WorkoutType } from "@shared/index"
+import { useColors } from "../../../theme"
 import { Sheet, SheetField } from "../../../ui/Sheet"
-import { ChoiceButton, ErrorList, Input } from "../../../ui/primitives"
+import { CameraIcon } from "../../../ui/icons"
+import { Button, ChoiceButton, ErrorList, Input } from "../../../ui/primitives"
+import { jpegUpload, pickProofPhoto } from "../../common/photo"
 import { WorkoutTypePicker } from "./WorkoutTypePicker"
 
 const HOUR_MS = 60 * 60 * 1000
@@ -27,6 +31,104 @@ const WHEN_FMT = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit"
 })
+
+/**
+ * The proof photo: buttons to take or choose one, then the photo itself, which
+ * can be swapped or removed.
+ */
+function ProofPhoto({
+    uri,
+    onChange
+}: {
+    uri: string | null
+    onChange: (uri: string | null) => void
+}) {
+    const colors = useColors()
+    const [busy, setBusy] = useState(false)
+
+    async function pick(source: "camera" | "library") {
+        setBusy(true)
+        try {
+            const picked = await pickProofPhoto(source)
+            if (picked) onChange(picked)
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    if (!uri)
+        return (
+            <View className="gap-2.5 rounded-[14px] border border-dashed border-line bg-bg-sunken p-4">
+                <View className="flex-row items-center gap-2">
+                    <CameraIcon color={colors.ink2} size={18} />
+                    <Text className="flex-1 text-[14px] text-ink-2">
+                        A photo from your workout, so your competitors know it
+                        happened.
+                    </Text>
+                </View>
+                <View className="flex-row gap-2">
+                    <Button
+                        label="Take photo"
+                        size="sm"
+                        disabled={busy}
+                        onPress={() => void pick("camera")}
+                        className="flex-1"
+                    />
+                    <Button
+                        label="Choose photo"
+                        variant="line"
+                        size="sm"
+                        disabled={busy}
+                        onPress={() => void pick("library")}
+                        className="flex-1"
+                    />
+                </View>
+            </View>
+        )
+
+    return (
+        <View className="flex-row items-center gap-3">
+            <Image
+                source={{ uri }}
+                accessibilityLabel="Your proof photo"
+                style={{ width: 88, height: 88, borderRadius: 12 }}
+            />
+            <View className="flex-1 items-start gap-2">
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void pick("camera")}
+                    disabled={busy}
+                    hitSlop={6}
+                    className="active:opacity-60"
+                >
+                    <Text className="text-[15px] font-semibold text-ink">
+                        Retake
+                    </Text>
+                </Pressable>
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void pick("library")}
+                    disabled={busy}
+                    hitSlop={6}
+                    className="active:opacity-60"
+                >
+                    <Text className="text-[15px] font-semibold text-ink">
+                        Choose another
+                    </Text>
+                </Pressable>
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={() => onChange(null)}
+                    disabled={busy}
+                    hitSlop={6}
+                    className="active:opacity-60"
+                >
+                    <Text className="text-[15px] text-coral-ink">Remove</Text>
+                </Pressable>
+            </View>
+        </View>
+    )
+}
 
 function Choice({
     label,
@@ -61,6 +163,7 @@ export function AddWorkoutSheet({
     // Left blank rather than guessed: these feed into goals and what others see.
     const [duration, setDuration] = useState("")
     const [calories, setCalories] = useState("")
+    const [photo, setPhoto] = useState<string | null>(null)
     const [submitting, setSubmitting] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
 
@@ -76,19 +179,24 @@ export function AddWorkoutSheet({
         const burned = calories.trim() === "" ? 0 : Number(calories)
         if (calories.trim() !== "" && !/^\d+$/.test(calories.trim()))
             issues.push("Calories must be a whole number.")
-        if (issues.length) {
+        if (!photo) issues.push("Add a photo as proof of your workout.")
+        if (issues.length || !photo) {
             setErrors(issues)
             return
         }
         setErrors([])
         setSubmitting(true)
         try {
-            await logWorkout(api, {
-                type,
-                durationMin: minutes,
-                calories: burned,
-                happenedAt: Date.now() - ago
-            })
+            await logWorkout(
+                api,
+                {
+                    type,
+                    durationMin: minutes,
+                    calories: burned,
+                    happenedAt: Date.now() - ago
+                },
+                jpegUpload(photo)
+            )
             onCreated()
             onClose()
         } catch (err) {
@@ -164,6 +272,10 @@ export function AddWorkoutSheet({
                     />
                     <Text className="text-[17px] text-ink-3">kcal</Text>
                 </View>
+            </SheetField>
+
+            <SheetField label="Photo">
+                <ProofPhoto uri={photo} onChange={setPhoto} />
             </SheetField>
 
             {errors.length > 0 && <ErrorList errors={errors} />}

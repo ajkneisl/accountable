@@ -112,7 +112,8 @@ const NOTIFICATIONS: { kind: NotificationKind; label: string }[] = [
     { kind: "STEPS_CLOSE", label: "Almost at your step goal" },
     { kind: "COMPETITION_STANDINGS", label: "Competition standings" },
     { kind: "COMPETITION_RECAP", label: "Competition recap" },
-    { kind: "FEED_LIKES", label: "Likes on your updates" }
+    { kind: "FEED_LIKES", label: "Likes on your updates" },
+    { kind: "FEED_COMMENTS", label: "Comments on your updates" }
 ]
 
 const APPEARANCES: { choice: AppearanceChoice; label: string }[] = [

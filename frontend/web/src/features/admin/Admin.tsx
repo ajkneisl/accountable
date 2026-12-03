@@ -36,13 +36,17 @@ const RESOLUTION_LABEL: Record<ReportResolution, string> = {
     DISMISSED: "Dismissed",
     PICTURE_REMOVED: "Picture removed",
     USERNAME_RESET: "Username reset",
-    BIO_CLEARED: "Bio cleared"
+    BIO_CLEARED: "Bio cleared",
+    COMMENT_DELETED: "Comment deleted",
+    PHOTO_REMOVED: "Photo removed"
 }
 
 const REASON_LABEL: Record<AdminReport["reason"], string> = {
     AVATAR: "Profile picture",
     USERNAME: "Username",
-    BIO: "Bio"
+    BIO: "Bio",
+    COMMENT: "Comment",
+    WORKOUT_PHOTO: "Workout photo"
 }
 
 /** What a report's take-down does, by what was reported. */
@@ -60,11 +64,30 @@ const TAKE_DOWN: Record<
         label: "Reset username",
         noun: "username"
     },
-    BIO: { action: "CLEAR_BIO", label: "Clear bio", noun: "bio" }
+    BIO: { action: "CLEAR_BIO", label: "Clear bio", noun: "bio" },
+    COMMENT: {
+        action: "DELETE_COMMENT",
+        label: "Delete comment",
+        noun: "comment"
+    },
+    WORKOUT_PHOTO: {
+        action: "REMOVE_PHOTO",
+        label: "Remove photo",
+        noun: "photo"
+    }
 }
 
+/** A comment or photo is deleted rather than changed; the rest can be replaced since. */
+const GOES_AWAY: AdminReport["reason"][] = ["COMMENT", "WORKOUT_PHOTO"]
+
 /** The picture kept when it was reported; it's behind auth, so it's fetched rather than linked. */
-function KeptPicture({ reportID }: { reportID: string }) {
+function KeptPicture({
+    reportID,
+    what = "profile picture"
+}: {
+    reportID: string
+    what?: string
+}) {
     const api = useApi()
     const [src, setSrc] = useState<string | null>(null)
     const [missing, setMissing] = useState(false)
@@ -97,7 +120,7 @@ function KeptPicture({ reportID }: { reportID: string }) {
     return src ? (
         <img
             src={src}
-            alt="Reported profile picture"
+            alt={`Reported ${what}`}
             className="size-32 rounded-[14px] object-cover"
         />
     ) : (
@@ -112,12 +135,18 @@ function KeptPicture({ reportID }: { reportID: string }) {
 function groupReports(reports: AdminReport[]): AdminReport[][] {
     const groups = new Map<string, AdminReport[]>()
     for (const r of reports) {
+        // A photo report doesn't say which photo, so each stands alone; the
+        // server still closes every report about it together.
         const what =
             r.reason === "AVATAR"
                 ? r.reportedAvatarVersion
                 : r.reason === "BIO"
                   ? r.reportedBio
-                  : r.reportedUsername
+                  : r.reason === "COMMENT"
+                    ? r.reportedComment
+                    : r.reason === "WORKOUT_PHOTO"
+                      ? r.id
+                      : r.reportedUsername
         const key = `${r.reported.userID}:${r.reason}:${what}:${r.resolution ?? ""}`
         const group = groups.get(key)
         if (group) group.push(r)
@@ -145,7 +174,8 @@ function ReportCard({
     const [confirmingDelete, setConfirmingDelete] = useState(false)
     const [typed, setTyped] = useState("")
 
-    const isPicture = report.reason === "AVATAR"
+    const isPicture =
+        report.reason === "AVATAR" || report.reason === "WORKOUT_PHOTO"
     const takeDown = TAKE_DOWN[report.reason]
     const open = report.resolution == null
     const current = report.reported
@@ -183,6 +213,16 @@ function ReportCard({
             !confirm(`Clear ${current.username}'s bio?`)
         )
             return
+        if (
+            action === "DELETE_COMMENT" &&
+            !confirm(`Delete ${current.username}'s comment?`)
+        )
+            return
+        if (
+            action === "REMOVE_PHOTO" &&
+            !confirm(`Remove ${current.username}'s workout photo?`)
+        )
+            return
         void run(() => resolveReport(api, report.id, action))
     }
 
@@ -215,13 +255,22 @@ function ReportCard({
             <div className="flex flex-wrap items-start gap-6">
                 {isPicture ? (
                     <div className="flex flex-col gap-1.5">
-                        <KeptPicture reportID={report.id} />
+                        <KeptPicture
+                            reportID={report.id}
+                            what={
+                                report.reason === "AVATAR"
+                                    ? "profile picture"
+                                    : "workout photo"
+                            }
+                        />
                         <span className="eyebrow">As reported</span>
                     </div>
-                ) : report.reason === "BIO" ? (
+                ) : report.reason === "BIO" || report.reason === "COMMENT" ? (
                     <div className="flex max-w-[420px] flex-col gap-1.5">
                         <p className="m-0 whitespace-pre-wrap rounded-[10px] bg-bg-sunken px-4 py-3 text-[15px]">
-                            {report.reportedBio}
+                            {report.reason === "BIO"
+                                ? report.reportedBio
+                                : report.reportedComment}
                         </p>
                         <span className="eyebrow">As reported</span>
                     </div>
@@ -269,10 +318,9 @@ function ReportCard({
 
             {open && report.changedSince && (
                 <p className="m-0 rounded-[10px] bg-coral-soft px-4 py-3 text-[13px] text-coral-ink">
-                    They've changed their {takeDown.noun} since this was
-                    reported, so it can't be taken down. Dismiss this report; if
-                    the new one is a problem too, someone will need to report
-                    it.
+                    {GOES_AWAY.includes(report.reason)
+                        ? `The ${takeDown.noun} has already been deleted, so there's nothing to take down. Dismiss this report.`
+                        : `They've changed their ${takeDown.noun} since this was reported, so it can't be taken down. Dismiss this report; if the new one is a problem too, someone will need to report it.`}
                 </p>
             )}
 

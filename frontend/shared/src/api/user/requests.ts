@@ -2,7 +2,6 @@ import { request, type ApiConfig } from "../http"
 import type { User } from "../model/user"
 import type { TokenResponse } from "../auth/requests"
 import type { HabitColor } from "../habits/requests"
-import type { Goal } from "../goals/requests"
 
 /**
  * A response to retrieving yourself.
@@ -41,18 +40,11 @@ export interface Profile extends User {
     avatarVersion?: number | null
     /** What they wrote about themselves; absent if they haven't. */
     bio?: string | null
-    /** Whether they show their personal goals on their profile; absent from older servers. */
+    /**
+     * Whether their profile's activity includes what their personal goals
+     * earned; absent from older servers.
+     */
     showsGoals?: boolean
-    /**
-     * Their personal goals with this week's progress. Empty when they've hidden
-     * them, except on your own profile.
-     */
-    goals?: Goal[]
-    /**
-     * Their progress on the goals of the competitions they share with you (all
-     * of theirs, on your own), each tagged with its competition.
-     */
-    competitionGoals?: Goal[]
 }
 
 /**
@@ -292,8 +284,17 @@ export function removeAvatar(config: ApiConfig): Promise<void> {
     })
 }
 
-/** What about a person is being reported. */
-export type ReportReason = "AVATAR" | "USERNAME" | "BIO"
+/**
+ * What about a person is being reported. Comments and workout photos are
+ * reported from the update they're on ({@link reportComment},
+ * {@link reportWorkoutPhoto}).
+ */
+export type ReportReason =
+    | "AVATAR"
+    | "USERNAME"
+    | "BIO"
+    | "COMMENT"
+    | "WORKOUT_PHOTO"
 
 /**
  * POST /api/users/{userID}/report — report someone you share a competition

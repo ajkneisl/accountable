@@ -5,6 +5,13 @@ import api.Error
 import api.suspendTransaction
 import auth.Auth
 import features.competition.competitionsFor
+import features.feed.FeedComments
+import features.feed.findComment
+import features.feed.publishFeed
+import features.feed.removeComment
+import integrations.AppleFitnessWorkouts
+import integrations.removeWorkoutPhoto
+import integrations.workoutPhotoExists
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,8 +48,10 @@ data class AdminUser(
  * @param reportedUsername Their username when they were reported.
  * @param reportedAvatarVersion The reported picture's version; null for other reports.
  * @param reportedBio The reported bio's text; null for other reports.
- * @param changedSince Whether what was reported has since changed (a new picture, name or bio),
- *   so acting on it would hit something nobody reported.
+ * @param reportedComment The reported comment's text; null for other reports. A reported picture
+ *   or workout photo is at `GET /admin/reports/{id}/picture`.
+ * @param changedSince Whether what was reported has since changed (a new picture, name or bio)
+ *   or gone (a deleted comment or photo), so acting on it would hit something nobody reported.
  * @param resolvedBy The username of the moderator who resolved it, if they still have an account.
  */
 @Serializable
@@ -55,6 +64,7 @@ data class AdminReport(
     val reportedUsername: String,
     val reportedAvatarVersion: Long? = null,
     val reportedBio: String? = null,
+    val reportedComment: String? = null,
     val details: String? = null,
     val changedSince: Boolean,
     val resolution: ReportResolution? = null,
@@ -75,6 +85,12 @@ enum class ReportAction {
 
     /** Clear the reported bio. Only for [ReportReason.BIO]. */
     CLEAR_BIO,
+
+    /** Delete the reported comment. Only for [ReportReason.COMMENT]. */
+    DELETE_COMMENT,
+
+    /** Take down the reported workout photo. Only for [ReportReason.WORKOUT_PHOTO]. */
+    REMOVE_PHOTO,
 }
 
 /** Request body for [POST /admin/reports/{id}/resolve]. */
@@ -132,6 +148,23 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
     // Reports cascade away with either person, so both are always found; resolvers may not be.
     fun person(id: UUID) = people[id] ?: AdminUser(id.toString(), "(deleted)")
 
+    val commentIDs = rows.mapNotNull { it[UserReports.commentID] }
+    val liveComments =
+        if (commentIDs.isEmpty()) emptySet()
+        else
+            FeedComments.select(FeedComments.id)
+                .where { FeedComments.id inList commentIDs }
+                .map { it[FeedComments.id] }
+                .toSet()
+    val photoIDs = rows.mapNotNull { it[UserReports.photoID] }
+    val livePhotos =
+        if (photoIDs.isEmpty()) emptySet()
+        else
+            AppleFitnessWorkouts.select(AppleFitnessWorkouts.photoID)
+                .where { AppleFitnessWorkouts.photoID inList photoIDs }
+                .mapNotNull { it[AppleFitnessWorkouts.photoID] }
+                .toSet()
+
     rows.map { row ->
         val reported = person(row[UserReports.reportedID])
         AdminReport(
@@ -143,8 +176,17 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
             reportedUsername = row[UserReports.username],
             reportedAvatarVersion = row[UserReports.avatarVersion],
             reportedBio = row[UserReports.bio],
+            reportedComment = row[UserReports.comment],
             details = row[UserReports.details],
-            changedSince = changedSince(row, reported.username, reported.avatarVersion, reported.bio),
+            changedSince =
+                changedSince(
+                    row,
+                    reported.username,
+                    reported.avatarVersion,
+                    reported.bio,
+                    row[UserReports.commentID] in liveComments,
+                    row[UserReports.photoID] in livePhotos,
+                ),
             resolution = row[UserReports.resolution],
             resolvedAt = row[UserReports.resolvedAt],
             resolvedBy = row[UserReports.resolvedBy]?.let { people[it]?.username },
@@ -152,17 +194,24 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
     }
 }
 
-/** Whether the reported person's name, picture or bio is no longer the one in [row]. */
+/**
+ * Whether the reported person's name, picture or bio is no longer the one in [row], or the reported
+ * comment or photo is gone.
+ */
 private fun changedSince(
     row: ResultRow,
     username: String,
     avatarVersion: Long?,
     bio: String?,
+    commentExists: Boolean,
+    photoExists: Boolean,
 ): Boolean =
     when (row[UserReports.reason]) {
         ReportReason.AVATAR -> avatarVersion != row[UserReports.avatarVersion]
         ReportReason.USERNAME -> username != row[UserReports.username]
         ReportReason.BIO -> bio != row[UserReports.bio]
+        ReportReason.COMMENT -> !commentExists
+        ReportReason.WORKOUT_PHOTO -> !photoExists
     }
 
 /**
@@ -182,7 +231,15 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
     val reportedID = report[UserReports.reportedID]
     val reason = report[UserReports.reason]
     val reported = findUserByID(reportedID) ?: Error.notFound("user")
-    val stale = changedSince(report, reported.username, reported.avatarVersion, reported.bio)
+    val stale =
+        changedSince(
+            report,
+            reported.username,
+            reported.avatarVersion,
+            reported.bio,
+            report[UserReports.commentID]?.let { findComment(it) } != null,
+            report[UserReports.photoID]?.let { workoutPhotoExists(it) } == true,
+        )
 
     val resolution =
         when (action) {
@@ -208,6 +265,19 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                 updateBio(reportedID, null)
                 ReportResolution.BIO_CLEARED
             }
+            ReportAction.DELETE_COMMENT -> {
+                if (reason != ReportReason.COMMENT) Error.text("only a comment report can delete a comment")
+                if (stale) Error.text("that comment has already been deleted")
+                removeComment(report[UserReports.commentID]!!)
+                ReportResolution.COMMENT_DELETED
+            }
+            ReportAction.REMOVE_PHOTO -> {
+                if (reason != ReportReason.WORKOUT_PHOTO) Error.text("only a photo report can remove a photo")
+                if (stale) Error.text("that photo has already been removed")
+                // The card shows the photo, so it's republished without it.
+                removeWorkoutPhoto(report[UserReports.photoID]!!)?.let { publishFeed(it) }
+                ReportResolution.PHOTO_REMOVED
+            }
         }
 
     val now = System.currentTimeMillis()
@@ -220,6 +290,8 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                     ReportReason.AVATAR -> UserReports.avatarVersion eq report[UserReports.avatarVersion]
                     ReportReason.USERNAME -> UserReports.username eq report[UserReports.username]
                     ReportReason.BIO -> UserReports.bio eq report[UserReports.bio]
+                    ReportReason.COMMENT -> UserReports.commentID eq report[UserReports.commentID]
+                    ReportReason.WORKOUT_PHOTO -> UserReports.photoID eq report[UserReports.photoID]
                 }
         }) {
             it[UserReports.resolution] = resolution
@@ -242,7 +314,7 @@ private fun generatedUsername(userID: UUID): String {
     Error.text("couldn't find a free username")
 }
 
-/** The kept copy of the picture reported in [reportID], or null if none was kept. */
+/** The kept copy of the picture or photo reported in [reportID], or null if none was kept. */
 suspend fun reportedPicture(reportID: UUID): ByteArray? =
     withContext(Dispatchers.IO) { Images.storage.get(ImageKind.REPORT, reportID) }
 

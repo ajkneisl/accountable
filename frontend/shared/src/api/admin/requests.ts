@@ -7,6 +7,8 @@ export type ReportResolution =
     | "PICTURE_REMOVED"
     | "USERNAME_RESET"
     | "BIO_CLEARED"
+    | "COMMENT_DELETED"
+    | "PHOTO_REMOVED"
 
 /** What a moderator can do about a report. */
 export type ReportAction =
@@ -14,6 +16,8 @@ export type ReportAction =
     | "REMOVE_PICTURE"
     | "RESET_USERNAME"
     | "CLEAR_BIO"
+    | "DELETE_COMMENT"
+    | "REMOVE_PHOTO"
 
 /** A person as the admin pages show them, as they are now. */
 export interface AdminUser {
@@ -38,8 +42,16 @@ export interface AdminReport {
     reportedAvatarVersion?: number | null
     /** The reported bio's text; null for other reports. */
     reportedBio?: string | null
+    /**
+     * The reported comment's text; null for other reports. A reported picture
+     * or workout photo is fetched with {@link getReportPicture}.
+     */
+    reportedComment?: string | null
     details?: string | null
-    /** The reported picture, name or bio has since been replaced, so it can't be taken down. */
+    /**
+     * The reported picture, name or bio has since been replaced, or the comment
+     * or photo is gone, so it can't be taken down.
+     */
     changedSince: boolean
     resolution?: ReportResolution | null
     resolvedAt?: number | null

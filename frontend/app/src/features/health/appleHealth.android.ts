@@ -43,8 +43,30 @@ const READ_TYPES = [
     "Distance",
     "SleepSession",
     "ExerciseSession",
-    "ActiveCaloriesBurned"
+    "ActiveCaloriesBurned",
+    "HeartRate"
 ] as const
+
+/**
+ * Workouts newer than this get their heart rate and distance read as proof.
+ * It's two queries per workout, so a backfill of years doesn't make thousands;
+ * the feed only shows the last couple of days anyway.
+ */
+const PROOF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Names for the apps that most often record workouts, by package. */
+const APP_NAMES: Record<string, string> = {
+    "com.google.android.apps.fitness": "Google Fit",
+    "com.google.android.apps.fitness.wear": "Google Fit",
+    "com.fitbit.FitbitMobile": "Fitbit",
+    "com.sec.android.app.shealth": "Samsung Health",
+    "com.samsung.android.app.health": "Samsung Health",
+    "com.strava": "Strava",
+    "com.garmin.android.apps.connectmobile": "Garmin Connect",
+    "com.nike.plusgps": "Nike Run Club",
+    "com.whoop.android": "WHOOP",
+    "com.ouraring.oura": "Oura"
+}
 
 let healthConnect: HealthConnect | null | undefined
 
@@ -296,6 +318,42 @@ async function activeCalories(
     }
 }
 
+/**
+ * What Health Connect recorded during a workout from [start] to [end], as
+ * proof: its heart rate and distance, each left out if none was recorded or it
+ * can't be read.
+ */
+async function sessionProof(
+    hc: HealthConnect,
+    start: string,
+    end: string
+): Promise<{
+    heartRateAvg: number | null
+    heartRateMax: number | null
+    distanceMeters: number | null
+}> {
+    const timeRangeFilter = {
+        operator: "between" as const,
+        startTime: start,
+        endTime: end
+    }
+    const [heart, distance] = await Promise.all([
+        hc
+            .aggregateRecord({ recordType: "HeartRate", timeRangeFilter })
+            .catch(() => null),
+        hc
+            .aggregateRecord({ recordType: "Distance", timeRangeFilter })
+            .catch(() => null)
+    ])
+    const beats = (v?: number) => (v && v > 0 ? Math.round(v) : null)
+    const meters = distance?.DISTANCE?.inMeters ?? 0
+    return {
+        heartRateAvg: beats(heart?.BPM_AVG),
+        heartRateMax: beats(heart?.BPM_MAX),
+        distanceMeters: meters > 0 ? Math.round(meters) : null
+    }
+}
+
 export async function syncAppleHealthWorkouts(
     api: ApiConfig,
     since: number
@@ -304,12 +362,15 @@ export async function syncAppleHealthWorkouts(
     if (!hc) return 0
 
     const sessions = await readAll(hc, "ExerciseSession", since)
+    const proofSince = Date.now() - PROOF_WINDOW_MS
     const workouts: ImportedWorkout[] = []
     for (const s of sessions) {
         const id = s.metadata?.id
         if (!id) continue
         const start = new Date(s.startTime).getTime()
         const end = new Date(s.endTime).getTime()
+        const origin = s.metadata?.dataOrigin
+        const device = s.metadata?.device
         workouts.push({
             externalID: id,
             type: workoutType(hc, s.exerciseType),
@@ -317,7 +378,14 @@ export async function syncAppleHealthWorkouts(
             calories: Math.round(
                 await activeCalories(hc, s.startTime, s.endTime)
             ),
-            happenedAt: start
+            happenedAt: start,
+            proof: {
+                ...(start >= proofSince
+                    ? await sessionProof(hc, s.startTime, s.endTime)
+                    : {}),
+                device: device?.model ?? device?.manufacturer ?? null,
+                sourceApp: origin ? (APP_NAMES[origin] ?? origin) : null
+            }
         })
     }
     return importInPages(workouts, IMPORT_PAGE, (page) =>

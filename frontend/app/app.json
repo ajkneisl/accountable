@@ -9,7 +9,7 @@
         "ios": {
             "supportsTablet": true,
             "bundleIdentifier": "app.umn.acc",
-            "buildNumber": "53",
+            "buildNumber": "54",
             "appleTeamId": "CBL6R6SP6A",
             "associatedDomains": ["applinks:beacc.app"],
             "config": {
@@ -31,6 +31,7 @@
                 "android.permission.health.READ_SLEEP",
                 "android.permission.health.READ_EXERCISE",
                 "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
+                "android.permission.health.READ_HEART_RATE",
                 "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
             ]
         },
@@ -59,8 +60,8 @@
             [
                 "expo-image-picker",
                 {
-                    "photosPermission": "Beacc uses your photos so you can choose a profile picture.",
-                    "cameraPermission": false,
+                    "photosPermission": "Beacc uses your photos so you can choose a profile picture, or a photo of a workout you log as proof.",
+                    "cameraPermission": "Beacc uses your camera so you can take a photo of a workout you log as proof.",
                     "microphonePermission": false
                 }
             ],

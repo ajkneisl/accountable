@@ -14,6 +14,7 @@ import features.competition.upsertCompetitionGoal
 import features.feed.ChessDetail
 import features.feed.DistanceDetail
 import features.feed.FeedCursor
+import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
 import features.feed.FeedPostView
@@ -37,6 +38,26 @@ import integrations.AppleStepsTable
 import integrations.ChessComTable
 import integrations.GitHubTable
 import integrations.ImportedWorkout
+import integrations.WorkoutProof
+import features.feed.MAX_COMMENT
+import features.feed.addComment
+import features.feed.commentsFor
+import features.feed.deleteComment
+import features.moderation.ReportAction
+import features.moderation.ReportReason
+import features.moderation.UserReports
+import features.moderation.reportComment
+import features.moderation.reportWorkoutPhoto
+import features.moderation.resolveReport
+import io.ktor.client.request.forms.formData
+import io.ktor.client.request.forms.submitFormWithBinaryData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import user.ImageKind
+import user.Images
+import user.LocalImageStorage
+import kotlin.test.AfterTest
+import kotlin.test.assertNotNull
 import integrations.ScreenTimeTable
 import integrations.WorkoutType
 import integrations.addWorkout
@@ -80,6 +101,7 @@ import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.statements.UpdateBuilder
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
@@ -96,8 +118,20 @@ class FeedTest {
     private val todayStart = now - Math.floorMod(now, DAY_MS)
     private val yesterdayStart = todayStart - DAY_MS
 
+    private lateinit var imageDir: java.io.File
+    private lateinit var originalImages: user.ImageStorage
+
+    @AfterTest
+    fun teardown() {
+        Images.storage = originalImages
+        imageDir.deleteRecursively()
+    }
+
     @BeforeTest
     fun setup() {
+        imageDir = java.nio.file.Files.createTempDirectory("feed-images").toFile()
+        originalImages = Images.storage
+        Images.storage = LocalImageStorage(imageDir)
         Database.connect(
             url = "jdbc:h2:mem:feed-test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
             driver = "org.h2.Driver",
@@ -124,7 +158,11 @@ class FeedTest {
                 FeedPosts,
                 FeedPostGoals,
                 FeedLikes,
+                FeedComments,
+                UserReports,
             )
+            UserReports.deleteAll()
+            FeedComments.deleteAll()
             FeedLikes.deleteAll()
             FeedPostGoals.deleteAll()
             FeedPosts.deleteAll()
@@ -215,6 +253,42 @@ class FeedTest {
     private suspend fun posts(viewer: UUID): List<FeedPostView> = feedFor(viewer, null, 50).posts
 
     private suspend fun syncNow(userID: UUID) = syncFeedPosts(userID, System.currentTimeMillis())
+
+    // --- profiles
+
+    @Test
+    fun `a profile's feed is that person's cards, and their personal goals unless hidden`() = runBlocking {
+        val (actor, viewer) = pair()
+        val stranger = newUser()
+        upsertGoal(actor, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        Thread.sleep(5)
+        commits(actor, 3)
+        steps(actor, 2_000)
+        syncNow(actor)
+        commits(viewer, 2)
+        syncNow(viewer)
+
+        fun ids(posts: List<FeedPostView>) = posts.map { it.integration }.toSet()
+
+        // The home feed only has what the competition shares; the personal steps goal isn't there.
+        assertEquals(setOf("github"), ids(posts(viewer).filter { it.actor.userID == actor.toString() }))
+
+        // The profile adds the card the personal goal earned, with that goal on it.
+        val profile = feedFor(viewer, null, 50, actor = actor).posts
+        assertTrue(profile.all { it.actor.userID == actor.toString() })
+        assertEquals(setOf("github", "apple_steps"), ids(profile))
+        val chip = profile.single { it.integration == "apple_steps" }.goals.single()
+        assertNull(chip.competitionID)
+        assertEquals(1_000L, chip.target)
+
+        // Hidden, it's back to what the feed shares.
+        transaction { Users.update({ Users.id eq actor }) { it[Users.profileGoals] = false } }
+        assertEquals(setOf("github"), ids(feedFor(viewer, null, 50, actor = actor).posts))
+
+        // Someone who shares nothing with them sees nothing, and they see all their own.
+        assertTrue(feedFor(stranger, null, 50, actor = actor).posts.isEmpty())
+        assertEquals(setOf("github", "apple_steps"), ids(feedFor(actor, null, 50, actor = actor).posts))
+    }
 
     // --- publishing
 
@@ -799,12 +873,19 @@ class FeedTest {
         upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
         Thread.sleep(5)
 
-        val created =
+        val workout = """{"type":"RUN","durationMin":30,"calories":300}"""
+        // An app from before photos is told to update, and a photo is required.
+        val old =
             client.post("/api/integrations/apple_fitness/workouts") {
                 bearerAuth(actor)
                 contentType(ContentType.Application.Json)
-                setBody("""{"type":"RUN","durationMin":30,"calories":300}""")
+                setBody(workout)
             }
+        assertEquals(HttpStatusCode.BadRequest, old.status)
+        assertEquals(HttpStatusCode.BadRequest, client.logWorkout(actor, workout, photo = null).status)
+        assertTrue(client.feed(viewer).isEmpty())
+
+        val created = client.logWorkout(actor, workout, photo = png())
         assertEquals(HttpStatusCode.Created, created.status)
         val workoutID =
             Json.parseToJsonElement(created.bodyAsText()).jsonObject.getValue("id").jsonPrimitive.content
@@ -813,6 +894,10 @@ class FeedTest {
         val detail = card.getValue("detail").jsonObject
         assertEquals("apple_fitness", detail.getValue("type").jsonPrimitive.content)
         assertEquals("RUN", detail.getValue("workoutType").jsonPrimitive.content)
+        val photoID = detail.getValue("photoID").jsonPrimitive.content
+        val served = client.get("/api/images/workouts/$photoID")
+        assertEquals(HttpStatusCode.OK, served.status)
+        assertEquals(ContentType.Image.JPEG, served.contentType()?.withoutParameters())
         val id = card.getValue("id").jsonPrimitive.content
 
         assertEquals(HttpStatusCode.NotFound, client.put("/api/feed/$id/like") { bearerAuth(stranger) }.status)
@@ -834,11 +919,150 @@ class FeedTest {
         assertFalse(client.get("/api/user") { bearerAuth(actor) }.body<SelfResponse>().feedDetails)
         val hidden = client.feed(viewer).single().getValue("detail").jsonObject
         assertEquals("null", hidden.getValue("workoutType").toString())
+        // The proof isn't a detail they can hide.
+        assertEquals(photoID, hidden.getValue("photoID").jsonPrimitive.content)
 
         val removed =
             client.delete("/api/integrations/apple_fitness/workouts/$workoutID") { bearerAuth(actor) }
         assertEquals(HttpStatusCode.NoContent, removed.status)
         assertTrue(client.feed(viewer).isEmpty())
+        // The photo goes with the workout.
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/images/workouts/$photoID").status)
+    }
+
+    /** A small PNG, as a phone's camera would send (after shrinking). */
+    private fun png(): ByteArray {
+        val img = java.awt.image.BufferedImage(40, 30, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        return java.io.ByteArrayOutputStream()
+            .also { javax.imageio.ImageIO.write(img, "png", it) }
+            .toByteArray()
+    }
+
+    private suspend fun HttpClient.logWorkout(token: String, workout: String, photo: ByteArray?) =
+        submitFormWithBinaryData(
+            url = "/api/integrations/apple_fitness/workouts",
+            formData =
+                formData {
+                    append("workout", workout)
+                    if (photo != null) {
+                        append(
+                            "photo",
+                            photo,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "image/png")
+                                append(HttpHeaders.ContentDisposition, "filename=\"proof.png\"")
+                            },
+                        )
+                    }
+                },
+        ) {
+            bearerAuth(token)
+        }
+
+    // --- proof
+
+    @Test
+    fun `an imported workout carries its proof, which fills in once but isn't news`() = runBlocking {
+        val (actor, viewer) = pair("apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        val at = System.currentTimeMillis()
+        importWorkouts(actor, listOf(ImportedWorkout("hk-1", WorkoutType.RUN, 30, 300, at)))
+        syncNow(actor)
+        val bare = posts(viewer).single()
+        assertNull((bare.detail as WorkoutDetail).proof)
+
+        val proof = WorkoutProof(142, 171, 5_200, "Apple Watch", "Workout")
+        Thread.sleep(5)
+        importWorkouts(actor, listOf(ImportedWorkout("hk-1", WorkoutType.RUN, 30, 300, at, proof)))
+        syncNow(actor)
+        val proved = posts(viewer).single()
+        assertEquals(proof, (proved.detail as WorkoutDetail).proof)
+        assertEquals(bare.lastActivityAt, proved.lastActivityAt)
+
+        // It only fills in a workout that had none; nonsense is dropped.
+        importWorkouts(
+            actor,
+            listOf(ImportedWorkout("hk-1", WorkoutType.RUN, 30, 300, at, WorkoutProof(heartRateAvg = 90))),
+        )
+        importWorkouts(
+            actor,
+            listOf(ImportedWorkout("hk-2", WorkoutType.WALK, 20, 100, at + 1, WorkoutProof(heartRateAvg = 900))),
+        )
+        syncNow(actor)
+        val byType = posts(viewer).associateBy { (it.detail as WorkoutDetail).workoutType }
+        assertEquals(proof, (byType.getValue(WorkoutType.RUN).detail as WorkoutDetail).proof)
+        assertNull((byType.getValue(WorkoutType.WALK).detail as WorkoutDetail).proof)
+    }
+
+    // --- comments
+
+    @Test
+    fun `comments show on the card to those who can see it and those they can see`() = runBlocking {
+        val (actor, viewer) = pair()
+        val stranger = newUser()
+        // In another of actor's competitions, but not viewer's.
+        val outsider = newUser()
+        val elsewhere = createCompetition(actor, "Elsewhere").id
+        joinCompetition(outsider, elsewhere)
+        upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+        Thread.sleep(5)
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+
+        assertFailsWith<Throwable> { addComment(stranger, postID, "hi") }
+        assertFailsWith<Throwable> { addComment(viewer, postID, "   ") }
+        assertFailsWith<Throwable> { addComment(viewer, postID, "a".repeat(MAX_COMMENT + 1)) }
+
+        val first = addComment(viewer, postID, "  Nice work!  ")
+        assertEquals("Nice work!", first.comment.text)
+        assertEquals(actor, first.postActor)
+        assertTrue(first.earlierAuthors.isEmpty())
+        val reply = addComment(actor, postID, "thanks")
+        assertEquals(setOf(viewer), reply.earlierAuthors)
+        addComment(outsider, postID, "who's this?")
+
+        // The viewer sees their own and the actor's, not the outsider's, whom they don't know.
+        val card = posts(viewer).single()
+        assertEquals(2L, card.commentCount)
+        assertEquals(listOf("Nice work!", "thanks"), card.comments.map { it.text })
+        assertEquals(listOf(true, false), card.comments.map { it.canDelete })
+        assertEquals(3, commentsFor(actor, postID).comments.size)
+        assertTrue(commentsFor(actor, postID).comments.all { it.canDelete })
+
+        // Only its author or the card's owner can delete a comment.
+        val outsiders = commentsFor(actor, postID).comments.last().id.let(UUID::fromString)
+        assertFailsWith<Throwable> { deleteComment(viewer, postID, outsiders) }
+        deleteComment(actor, postID, outsiders)
+        deleteComment(viewer, postID, UUID.fromString(first.comment.id))
+        assertEquals(listOf("thanks"), commentsFor(viewer, postID).comments.map { it.text })
+    }
+
+    @Test
+    fun `a reported comment or photo can be taken down`() = runBlocking {
+        val (actor, viewer) = pair("apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        val photoID = UUID.randomUUID()
+        Images.storage.put(ImageKind.WORKOUT, photoID, png())
+        addWorkout(actor, WorkoutType.RUN, 30, 300, System.currentTimeMillis(), photoID = photoID)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        val comment = addComment(actor, postID, "rude words").comment
+
+        assertFailsWith<Throwable> { reportWorkoutPhoto(actor, postID, null) }
+        reportComment(viewer, postID, UUID.fromString(comment.id), "mean")
+        reportComment(viewer, postID, UUID.fromString(comment.id), null)
+        reportWorkoutPhoto(viewer, postID, null)
+        val reports = transaction { UserReports.selectAll().toList() }
+        assertEquals(2, reports.size)
+        assertNotNull(Images.storage.get(ImageKind.REPORT, reports.single { it[UserReports.reason] == ReportReason.WORKOUT_PHOTO }[UserReports.id]))
+
+        fun reportOf(reason: ReportReason) = reports.single { it[UserReports.reason] == reason }[UserReports.id]
+        resolveReport(reportOf(ReportReason.COMMENT), viewer, ReportAction.DELETE_COMMENT)
+        resolveReport(reportOf(ReportReason.WORKOUT_PHOTO), viewer, ReportAction.REMOVE_PHOTO)
+
+        val card = posts(viewer).single()
+        assertEquals(0L, card.commentCount)
+        assertNull((card.detail as WorkoutDetail).photoID)
+        assertNull(Images.storage.get(ImageKind.WORKOUT, photoID))
     }
 
     // --- paging

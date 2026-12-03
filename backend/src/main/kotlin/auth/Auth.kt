@@ -3,6 +3,7 @@ package auth
 import api.Error
 import api.MultiError
 import at.favre.lib.crypto.bcrypt.BCrypt
+import integrations.workoutPhotosOf
 import org.slf4j.LoggerFactory
 import user.ImageKind
 import user.Images
@@ -136,10 +137,19 @@ object Auth {
 
     /** Delete [userID], everything it owns, and its picture, without asking for a password. */
     fun purgeAccount(userID: UUID) {
+        // Read first: the workouts go with the account. Photos left behind are only orphaned.
+        val photos =
+            runCatching { workoutPhotosOf(userID) }
+                .onFailure { log.warn("couldn't list the workout photos of {}", userID, it) }
+                .getOrDefault(emptyList())
         deleteUser(userID)
         // The account is gone either way; a picture left behind is only orphaned.
         runCatching { Images.storage.delete(ImageKind.AVATAR, userID) }
             .onFailure { log.warn("couldn't delete the picture of deleted user {}", userID, it) }
+        photos.forEach { photo ->
+            runCatching { Images.storage.delete(ImageKind.WORKOUT, photo) }
+                .onFailure { log.warn("couldn't delete workout photo {} of deleted user {}", photo, userID, it) }
+        }
     }
 
     /**

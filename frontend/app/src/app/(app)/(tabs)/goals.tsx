@@ -7,14 +7,13 @@
 // competition, so in edit mode the heading of one the user owns leads there instead.
 
 import { useState } from "react"
-import { Text, View } from "react-native"
+import { Pressable, Text, View } from "react-native"
+import { router } from "expo-router"
 import { useAtomValue } from "jotai"
+import type { Goal, GoalCompetition } from "@shared/index"
 import { userAtom } from "../../../auth"
 import { useAppData } from "../../../features/common/AppData"
-import {
-    byCompetition,
-    CompetitionHeading
-} from "../../../features/dashboard/components/CompetitionHeading"
+import { CompetitionIcon } from "../../../features/competition/components/CompetitionIcon"
 import { GoalCard } from "../../../features/dashboard/components/GoalCard"
 import { StreakSection } from "../../../features/dashboard/components/StreaksCard"
 import {
@@ -27,7 +26,88 @@ import { EditModeButton } from "../../../ui/EditModeButton"
 import { Screen } from "../../../ui/Screen"
 import { SettingsButton } from "../../../ui/SettingsButton"
 import { WeekHeading } from "../../../ui/WeekHeading"
+import { ChevronIcon } from "../../../ui/icons"
 import { AddCard, Card, PageTitle, Spinner } from "../../../ui/primitives"
+import { useColors } from "../../../theme"
+
+/** Competition goals gathered by competition, in the order they arrive. */
+function byCompetition(
+    goals: Goal[]
+): { competition: GoalCompetition; goals: Goal[] }[] {
+    const groups = new Map<
+        string,
+        { competition: GoalCompetition; goals: Goal[] }
+    >()
+    for (const goal of goals) {
+        if (!goal.competition) continue
+        const group = groups.get(goal.competition.id)
+        if (group) group.goals.push(goal)
+        else
+            groups.set(goal.competition.id, {
+                competition: goal.competition,
+                goals: [goal]
+            })
+    }
+    return [...groups.values()]
+}
+
+/**
+ * Heading over a competition's goals: the competition's icon and name, and
+ * the whole row opens it. With [edit] — edit mode, on a competition the user
+ * owns — it opens the competition's goals ready to edit.
+ */
+function CompetitionHeading({
+    competition,
+    edit
+}: {
+    competition: GoalCompetition
+    edit: boolean
+}) {
+    const colors = useColors()
+    const action = edit ? "Edit in Competition" : "Open"
+    return (
+        <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={
+                edit
+                    ? `Edit goals in competition ${competition.name}`
+                    : `Open competition ${competition.name}`
+            }
+            onPress={() =>
+                router.push({
+                    pathname: "/competition/[id]",
+                    params: edit
+                        ? { id: competition.id, edit: "1" }
+                        : { id: competition.id }
+                })
+            }
+            hitSlop={8}
+            className="flex-row items-center gap-2 px-1 active:opacity-60"
+        >
+            <CompetitionIcon
+                id={competition.id}
+                name={competition.name}
+                icon={competition.icon}
+                pictureVersion={competition.pictureVersion}
+                size={24}
+            />
+            <Text
+                numberOfLines={1}
+                className="flex-1 text-[17px] font-semibold tracking-tight text-ink"
+            >
+                {competition.name}
+            </Text>
+            <Text
+                className={`text-[13px] font-medium ${
+                    edit ? "text-ink" : "text-ink-3"
+                }`}
+            >
+                {action}
+            </Text>
+            <ChevronIcon color={colors.ink3} size={16} />
+        </Pressable>
+    )
+}
 
 export default function Goals() {
     const { data, loading, error, reload, openNewGoal, openEditGoal } =

@@ -1,7 +1,7 @@
 import type { GoalPeriod } from "../goals/requests"
 import type { HabitColor } from "../habits/requests"
 import { request, type ApiConfig } from "../http"
-import type { WorkoutType } from "../integrations/requests"
+import type { WorkoutProof, WorkoutType } from "../integrations/requests"
 
 /** What a feed card says. `type` is the card's source. */
 export type FeedDetail =
@@ -34,6 +34,13 @@ export type FeedDetail =
           calories: number | null
           /** Logged by hand rather than imported from Apple Health. Always present. */
           manual: boolean
+          /**
+           * A manual workout's proof photo, for {@link workoutPhotoUrl}. Shown
+           * even with details off.
+           */
+          photoID?: string | null
+          /** What a recorded workout carries as proof. Shown even with details off. */
+          proof?: WorkoutProof | null
       }
     | { type: "apple_steps"; steps: number }
     | { type: "apple_distance"; meters: number }
@@ -79,6 +86,20 @@ export interface FeedGoalChip {
     competitionPictureVersion?: number | null
 }
 
+/** Longest comment the server accepts, in characters. */
+export const MAX_COMMENT = 280
+
+/** A comment on a card, as the requesting user sees it. */
+export interface FeedComment {
+    id: string
+    author: FeedPost["actor"]
+    text: string
+    /** ms epoch */
+    createdAt: number
+    /** Whether they may delete it: it's theirs, or it's on their card. */
+    canDelete: boolean
+}
+
 /** One card, as the requesting user is allowed to see it. */
 export interface FeedPost {
     id: string
@@ -97,6 +118,10 @@ export interface FeedPost {
     goals: FeedGoalChip[]
     likeCount: number
     likedByMe: boolean
+    /** How many comments they can see on it; absent from older servers. */
+    commentCount?: number
+    /** The latest few of them, oldest first. */
+    comments?: FeedComment[]
 }
 
 export interface FeedResponse {
@@ -110,14 +135,20 @@ export interface FeedLikeResponse {
     likedByMe: boolean
 }
 
-/** GET /api/feed — the user's feed, newest activity first. */
+/**
+ * GET /api/feed — the user's feed, newest activity first. With [actor], only
+ * that person's updates, for their profile: what the feed shows of them, plus
+ * what their personal goals earned if they show those on their profile.
+ */
 export function getFeed(
     config: ApiConfig,
-    before?: string
+    before?: string,
+    actor?: string
 ): Promise<FeedResponse> {
     const query =
         `?sources=${FEED_SOURCES.join(",")}` +
-        (before ? `&before=${encodeURIComponent(before)}` : "")
+        (before ? `&before=${encodeURIComponent(before)}` : "") +
+        (actor ? `&actor=${encodeURIComponent(actor)}` : "")
     return request(config, "GET", `/feed${query}`, undefined, { auth: true })
 }
 
@@ -137,4 +168,85 @@ export function unlikeFeedPost(
     return request(config, "DELETE", `/feed/${id}/like`, undefined, {
         auth: true
     })
+}
+
+/** A card with every comment on it the user can see, oldest first. */
+export interface FeedCommentsResponse {
+    post: FeedPost
+    comments: FeedComment[]
+}
+
+/** GET /api/feed/{id}/comments — a card and its comments. */
+export function getComments(
+    config: ApiConfig,
+    postID: string
+): Promise<FeedCommentsResponse> {
+    return request(
+        config,
+        "GET",
+        `/feed/${encodeURIComponent(postID)}/comments`,
+        undefined,
+        { auth: true }
+    )
+}
+
+/** POST /api/feed/{id}/comments — comment on a card. Resolves to the comment as stored. */
+export function addComment(
+    config: ApiConfig,
+    postID: string,
+    text: string
+): Promise<FeedComment> {
+    return request(
+        config,
+        "POST",
+        `/feed/${encodeURIComponent(postID)}/comments`,
+        { text },
+        { auth: true }
+    )
+}
+
+/** DELETE /api/feed/{id}/comments/{commentID} — delete your comment, or one on your card. */
+export function deleteComment(
+    config: ApiConfig,
+    postID: string,
+    commentID: string
+): Promise<void> {
+    return request(
+        config,
+        "DELETE",
+        `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`,
+        undefined,
+        { auth: true, expectJson: false }
+    )
+}
+
+/** POST /api/feed/{id}/comments/{commentID}/report — report a comment to the moderators. */
+export function reportComment(
+    config: ApiConfig,
+    postID: string,
+    commentID: string,
+    details?: string
+): Promise<void> {
+    return request(
+        config,
+        "POST",
+        `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}/report`,
+        { details },
+        { auth: true, expectJson: false }
+    )
+}
+
+/** POST /api/feed/{id}/photo/report — report a workout card's proof photo to the moderators. */
+export function reportWorkoutPhoto(
+    config: ApiConfig,
+    postID: string,
+    details?: string
+): Promise<void> {
+    return request(
+        config,
+        "POST",
+        `/feed/${encodeURIComponent(postID)}/photo/report`,
+        { details },
+        { auth: true, expectJson: false }
+    )
 }

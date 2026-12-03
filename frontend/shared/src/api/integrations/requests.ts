@@ -1,4 +1,5 @@
 import { request, type ApiConfig } from "../http"
+import type { UploadFile } from "../user/requests"
 
 /**
  * Configuration status of a single integration for the authenticated user.
@@ -168,6 +169,23 @@ export type WorkoutType =
 /** Where a workout row came from. `APPLE` rows are imported from Apple Health. */
 export type WorkoutSource = "MANUAL" | "APPLE"
 
+/**
+ * What a recorded workout carries to show it really happened, as Apple Health
+ * or Health Connect recorded it. Every field is optional: an iPhone without a
+ * watch records no heart rate, and a strength workout has no distance.
+ */
+export interface WorkoutProof {
+    /** Average heart rate, in beats per minute. */
+    heartRateAvg?: number | null
+    /** Highest heart rate, in beats per minute. */
+    heartRateMax?: number | null
+    distanceMeters?: number | null
+    /** What recorded it, such as "Apple Watch". */
+    device?: string | null
+    /** The app that recorded it, such as "Workout" or "Strava". */
+    sourceApp?: string | null
+}
+
 /** A single Apple Fitness workout as stored on the backend. */
 export interface Workout {
     id: string
@@ -176,6 +194,10 @@ export interface Workout {
     calories: number
     happenedAt: number
     source: WorkoutSource
+    /** A manual workout's proof photo, for {@link workoutPhotoUrl}. */
+    photoID?: string | null
+    /** What a recorded workout carries as proof. */
+    proof?: WorkoutProof | null
 }
 
 export interface LogWorkoutRequest {
@@ -200,18 +222,32 @@ export function listWorkouts(
     )
 }
 
-/** POST /api/integrations/apple_fitness/workouts — manually log a workout. */
+/**
+ * POST /api/integrations/apple_fitness/workouts — manually log a workout, with
+ * a photo as proof (required): a Blob on the web, an {@link UploadFile} in the
+ * app. The server shrinks the photo and drops its metadata.
+ */
 export function logWorkout(
     config: ApiConfig,
-    body: LogWorkoutRequest
+    body: LogWorkoutRequest,
+    photo: Blob | UploadFile
 ): Promise<Workout> {
+    const form = new FormData()
+    form.append("workout", JSON.stringify(body))
+    form.append("photo", photo as Blob)
     return request(
         config,
         "POST",
         "/integrations/apple_fitness/workouts",
-        body,
+        form,
         { auth: true }
     )
+}
+
+/** The URL of a manual workout's proof photo. Each photo has its own ID, so it's cached for good. */
+export function workoutPhotoUrl(config: ApiConfig, photoID: string): string {
+    const baseUrl = config.baseUrl.replace(/\/$/, "")
+    return `${baseUrl}/images/workouts/${encodeURIComponent(photoID)}`
 }
 
 /** DELETE /api/integrations/apple_fitness/workouts/{id} — remove a workout. */
@@ -232,6 +268,8 @@ export interface ImportedWorkout {
     durationMin: number
     calories: number
     happenedAt: number
+    /** Heart rate and the like, as Health recorded them. */
+    proof?: WorkoutProof
 }
 
 /**

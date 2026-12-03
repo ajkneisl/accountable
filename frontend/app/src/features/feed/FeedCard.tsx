@@ -1,6 +1,7 @@
-// One update in the feed: who, when, what they did, where it leaves their goals,
-// and a heart. Cards say "Today" or a date rather than a time, since some sources
-// only sync a few times a day.
+// One update in the feed: who, when, what they did (with a workout's proof),
+// where it leaves their goals, a heart, and its latest comments. Cards say
+// "Today" or a date rather than a time, since some sources only sync a few
+// times a day.
 
 import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
@@ -12,7 +13,7 @@ import {
 } from "@shared/index"
 import { useColors, useScheme } from "../../theme"
 import { Avatar } from "../../ui/Avatar"
-import { ChevronIcon, HeartIcon } from "../../ui/icons"
+import { ChevronIcon, CommentIcon, HeartIcon } from "../../ui/icons"
 import { Card, IntegrationIcon, Mono } from "../../ui/primitives"
 import { memberFill, onMemberFill } from "../competition/colors"
 import { CompetitionIcon } from "../competition/components/CompetitionIcon"
@@ -27,6 +28,8 @@ import {
     unitLabel
 } from "../dashboard/types"
 import { workoutLabel } from "../integration/components/WorkoutCard"
+import { openComments } from "./comments"
+import { ProofFacts, ProofPhoto } from "./WorkoutProof"
 
 const DATE_FMT = new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -175,11 +178,20 @@ function progressLabel(post: FeedPost, chip: FeedGoalChip): string {
 export function FeedCard({
     post,
     mine,
-    onToggleLike
+    onToggleLike,
+    linksProfile = true,
+    onComment = () => openComments(post.id, true),
+    showComments = true
 }: {
     post: FeedPost
     mine: boolean
     onToggleLike: () => void
+    /** Whether pressing who it's from opens their profile; off on that profile. */
+    linksProfile?: boolean
+    /** What the comment button does; by default, opens its comments to write one. */
+    onComment?: () => void
+    /** Whether its latest comments show under it; off where they're listed in full. */
+    showComments?: boolean
 }) {
     const api = useApi()
     const colors = useColors()
@@ -189,10 +201,11 @@ export function FeedCard({
     const goalUnit = post.goals
         .map((g) => g.metric)
         .find((m): m is DistanceUnit => m === "km" || m === "mi")
-    const { title, lines } = describe(
-        post.detail,
-        goalUnit ?? deviceDistanceUnit()
-    )
+    const distanceUnit = goalUnit ?? deviceDistanceUnit()
+    const { title, lines } = describe(post.detail, distanceUnit)
+    const workout = post.detail.type === "apple_fitness" ? post.detail : null
+    const comments = post.comments ?? []
+    const commentCount = post.commentCount ?? comments.length
     const goals = sortGoals(post.goals).filter((g) => hasResult(post, g))
     const headline = goals[0]
     // Each competition once, with how it looks.
@@ -223,10 +236,16 @@ export function FeedCard({
     return (
         <Card className="gap-3 p-4">
             <Pressable
-                onPress={() => openProfile(post.actor.userID)}
+                onPress={
+                    linksProfile
+                        ? () => openProfile(post.actor.userID)
+                        : undefined
+                }
                 onLongPress={report}
                 accessibilityRole="button"
-                accessibilityHint="Opens their profile"
+                accessibilityHint={
+                    linksProfile ? "Opens their profile" : undefined
+                }
                 accessibilityActions={
                     report
                         ? [{ name: "longpress", label: "Report" }]
@@ -289,48 +308,70 @@ export function FeedCard({
                 ))}
             </View>
 
-            {/* Your own card shows its hearts, but they're not yours to give. */}
-            {(competitions.length > 0 || !mine || post.likeCount > 0) && (
-                <View className="flex-row items-center justify-between gap-3">
-                    <View className="flex-1 flex-row flex-wrap gap-2">
-                        {competitions.map(
-                            ({ id, name, icon, pictureVersion }) => (
-                                // The competition as it looks on the Competitions
-                                // tab: its letter tile, then its name.
-                                <Pressable
-                                    key={id}
-                                    accessibilityRole="link"
-                                    accessibilityLabel={`Open ${name}`}
-                                    hitSlop={6}
-                                    onPress={() =>
-                                        router.push({
-                                            pathname: "/competition/[id]",
-                                            params: { id }
-                                        })
-                                    }
-                                    className="max-w-full flex-row items-center gap-2 rounded-[10px] bg-bg-sunken py-1 pl-1 pr-2 active:opacity-60"
-                                >
-                                    <CompetitionIcon
-                                        id={id}
-                                        name={name}
-                                        icon={icon}
-                                        pictureVersion={pictureVersion}
-                                        size={22}
-                                    />
-                                    <Text
-                                        numberOfLines={1}
-                                        className="shrink text-[13px] font-semibold text-ink"
-                                    >
-                                        {name}
-                                    </Text>
-                                    <ChevronIcon
-                                        color={colors.ink3}
-                                        size={12}
-                                    />
-                                </Pressable>
-                            )
+            {workout?.photoID && (
+                <ProofPhoto
+                    postID={post.id}
+                    photoID={workout.photoID}
+                    username={post.actor.username}
+                    mine={mine}
+                />
+            )}
+            {workout?.proof && (
+                <ProofFacts proof={workout.proof} distanceUnit={distanceUnit} />
+            )}
+
+            {/* Your own card shows its hearts, but they're not yours to give;
+                anyone can comment. */}
+            <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-1 flex-row flex-wrap gap-2">
+                    {competitions.map(({ id, name, icon, pictureVersion }) => (
+                        // The competition as it looks on the Competitions
+                        // tab: its letter tile, then its name.
+                        <Pressable
+                            key={id}
+                            accessibilityRole="link"
+                            accessibilityLabel={`Open ${name}`}
+                            hitSlop={6}
+                            onPress={() =>
+                                router.push({
+                                    pathname: "/competition/[id]",
+                                    params: { id }
+                                })
+                            }
+                            className="max-w-full flex-row items-center gap-2 rounded-[10px] bg-bg-sunken py-1 pl-1 pr-2 active:opacity-60"
+                        >
+                            <CompetitionIcon
+                                id={id}
+                                name={name}
+                                icon={icon}
+                                pictureVersion={pictureVersion}
+                                size={22}
+                            />
+                            <Text
+                                numberOfLines={1}
+                                className="shrink text-[13px] font-semibold text-ink"
+                            >
+                                {name}
+                            </Text>
+                            <ChevronIcon color={colors.ink3} size={12} />
+                        </Pressable>
+                    ))}
+                </View>
+                <View className="flex-row items-center gap-4">
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Comment, ${plural(commentCount, "comment")}`}
+                        hitSlop={10}
+                        onPress={onComment}
+                        className="flex-row items-center gap-1.5 active:opacity-60"
+                    >
+                        {commentCount > 0 && (
+                            <Text className="text-[13px] font-semibold text-ink-2">
+                                {commentCount}
+                            </Text>
                         )}
-                    </View>
+                        <CommentIcon color={colors.ink3} size={20} />
+                    </Pressable>
                     <Likes
                         count={post.likeCount}
                         liked={post.likedByMe}
@@ -338,6 +379,33 @@ export function FeedCard({
                         color={post.likedByMe ? colors.coral : colors.ink3}
                     />
                 </View>
+            </View>
+
+            {showComments && comments.length > 0 && (
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityHint="Opens the comments"
+                    onPress={() => openComments(post.id)}
+                    className="gap-1 border-t border-line-2 pt-3 active:opacity-70"
+                >
+                    {commentCount > comments.length && (
+                        <Text className="text-[13px] font-medium text-ink-3">
+                            View all {commentCount} comments
+                        </Text>
+                    )}
+                    {comments.map((c) => (
+                        <Text
+                            key={c.id}
+                            numberOfLines={2}
+                            className="text-[14px] leading-[19px] text-ink"
+                        >
+                            <Text className="font-semibold">
+                                {c.author.username}
+                            </Text>{" "}
+                            {c.text}
+                        </Text>
+                    ))}
+                </Pressable>
             )}
         </Card>
     )

@@ -10,6 +10,7 @@ import integrations.AppleFitnessWorkouts
 import integrations.AppleHealthImports
 import integrations.api.IntegrationTables
 import integrations.api.UserIntegrations
+import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
 import features.feed.FeedPosts
@@ -87,6 +88,7 @@ fun initDb() {
             FeedPosts,
             FeedPostGoals,
             FeedLikes,
+            FeedComments,
             UserReports,
         )
         // create() skips tables that already exist, so columns added later need adding by hand.
@@ -107,6 +109,15 @@ fun initDb() {
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(160)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS bio VARCHAR(160)")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_goals BOOLEAN NOT NULL DEFAULT TRUE")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS photo_id UUID")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS heart_rate_avg BIGINT")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS heart_rate_max BIGINT")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS distance_meters BIGINT")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS device VARCHAR(64)")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS source_app VARCHAR(64)")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment_id UUID")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment VARCHAR(280)")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS photo_id UUID")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolution VARCHAR(16)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolved_at BIGINT")
         exec(

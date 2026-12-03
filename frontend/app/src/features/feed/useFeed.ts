@@ -1,7 +1,8 @@
 // The feed's posts and paging. Hearts apply straight away and roll back if the
-// server refuses, so tapping one never waits on the network.
+// server refuses, so tapping one never waits on the network. Given an actor,
+// it's just that person's updates, for their profile.
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
     type FeedPost,
     getFeed,
@@ -9,8 +10,9 @@ import {
     unlikeFeedPost,
     useApi
 } from "@shared/index"
+import { onCommentsChanged, PREVIEW_COMMENTS } from "./comments"
 
-export function useFeed() {
+export function useFeed(actor?: string) {
     const api = useApi()
     const [posts, setPosts] = useState<FeedPost[] | null>(null)
     const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -18,34 +20,40 @@ export function useFeed() {
     const [error, setError] = useState<string | null>(null)
     // Only the latest reload may land, so a slow response can't undo a newer one.
     const latest = useRef(0)
+    // A server from before `actor` sends the whole feed, so it's narrowed here too.
+    const only = useCallback(
+        (list: FeedPost[]) =>
+            actor ? list.filter((p) => p.actor.userID === actor) : list,
+        [actor]
+    )
 
     const reload = useCallback(async () => {
         const request = ++latest.current
         try {
-            const page = await getFeed(api)
+            const page = await getFeed(api, undefined, actor)
             if (request !== latest.current) return
-            setPosts(page.posts)
+            setPosts(only(page.posts))
             setNextCursor(page.nextCursor)
             setError(null)
         } catch (err) {
             if (request !== latest.current) return
             setError(err instanceof Error ? err.message : "failed to load")
         }
-    }, [api])
+    }, [api, actor, only])
 
     const loadMore = useCallback(async () => {
         if (!nextCursor || loadingMore) return
         const request = latest.current
         setLoadingMore(true)
         try {
-            const page = await getFeed(api, nextCursor)
+            const page = await getFeed(api, nextCursor, actor)
             if (request !== latest.current) return
             // A card that rose between pages could appear in both.
             setPosts((prev) => {
                 const seen = new Set(prev?.map((p) => p.id))
                 return [
                     ...(prev ?? []),
-                    ...page.posts.filter((p) => !seen.has(p.id))
+                    ...only(page.posts).filter((p) => !seen.has(p.id))
                 ]
             })
             setNextCursor(page.nextCursor)
@@ -54,7 +62,28 @@ export function useFeed() {
         } finally {
             setLoadingMore(false)
         }
-    }, [api, nextCursor, loadingMore])
+    }, [api, actor, only, nextCursor, loadingMore])
+
+    // Comments written or deleted on a card's comments screen show here too.
+    useEffect(
+        () =>
+            onCommentsChanged(({ postID, comments }) =>
+                setPosts(
+                    (prev) =>
+                        prev?.map((p) =>
+                            p.id === postID
+                                ? {
+                                      ...p,
+                                      commentCount: comments.length,
+                                      comments:
+                                          comments.slice(-PREVIEW_COMMENTS)
+                                  }
+                                : p
+                        ) ?? prev
+                )
+            ),
+        []
+    )
 
     const toggleLike = useCallback(
         async (post: FeedPost) => {

@@ -58,8 +58,25 @@ fun avatarJpeg(bytes: ByteArray): ByteArray {
 
     val side = minOf(image.width, image.height)
     val square = image.getSubimage((image.width - side) / 2, (image.height - side) / 2, side, side)
-    val small = shrink(square, AVATAR_SIZE)
+    return encodeJpeg(shrink(square, AVATAR_SIZE, AVATAR_SIZE))
+}
 
+/** Longest side a workout's proof photo is stored at. */
+const val PHOTO_MAX_SIDE = 1600
+
+/**
+ * [bytes] as a stored proof photo: the whole image, no more than [PHOTO_MAX_SIDE] on its longer
+ * side, as a JPEG. Like [avatarJpeg], saving it afresh drops its metadata, location included.
+ */
+fun photoJpeg(bytes: ByteArray): ByteArray {
+    val image = decode(bytes) ?: Error.text("photo must be a JPEG or PNG image")
+    val scale = minOf(1.0, PHOTO_MAX_SIDE.toDouble() / maxOf(image.width, image.height))
+    val width = maxOf(1, (image.width * scale).toInt())
+    val height = maxOf(1, (image.height * scale).toInt())
+    return encodeJpeg(shrink(image, width, height))
+}
+
+private fun encodeJpeg(small: BufferedImage): ByteArray {
     val out = ByteArrayOutputStream()
     val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
     try {
@@ -94,29 +111,31 @@ private fun decode(bytes: ByteArray): BufferedImage? {
 }
 
 /**
- * [image] scaled to [size] square on an opaque background, halving first while it's more than
+ * [image] scaled to [width] by [height] on an opaque background, halving first while it's more than
  * twice too big: one big bilinear step skips most of the pixels and looks grainy.
  */
-private fun shrink(image: BufferedImage, size: Int): BufferedImage {
+private fun shrink(image: BufferedImage, width: Int, height: Int): BufferedImage {
     var current = image
-    var side = image.width
-    while (side / 2 >= size) {
-        side /= 2
-        current = draw(current, side)
+    var w = image.width
+    var h = image.height
+    while (w / 2 >= width && h / 2 >= height) {
+        w /= 2
+        h /= 2
+        current = draw(current, w, h)
     }
-    return draw(current, size)
+    return draw(current, width, height)
 }
 
-private fun draw(image: BufferedImage, size: Int): BufferedImage {
-    val out = BufferedImage(size, size, BufferedImage.TYPE_INT_RGB)
+private fun draw(image: BufferedImage, width: Int, height: Int): BufferedImage {
+    val out = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
     val g = out.createGraphics()
     try {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
         // A transparent PNG goes onto white rather than JPEG's black.
         g.color = Color.WHITE
-        g.fillRect(0, 0, size, size)
-        g.drawImage(image, 0, 0, size, size, null)
+        g.fillRect(0, 0, width, height)
+        g.drawImage(image, 0, 0, width, height, null)
     } finally {
         g.dispose()
     }
@@ -131,20 +150,29 @@ internal suspend fun RoutingCall.receivePictureJpeg(): ByteArray =
     withContext(Dispatchers.IO) { avatarJpeg(receivePicture()) }
 
 /** The first file in the multipart upload, up to [MAX_UPLOAD_BYTES]; a 400 if too big or absent. */
-private suspend fun RoutingCall.receivePicture(): ByteArray {
-    var picture: ByteArray? = null
+private suspend fun RoutingCall.receivePicture(): ByteArray =
+    receiveUpload().file ?: Error.text("missing picture")
+
+/** A multipart upload: its form fields by name, and its first file, if it has one. */
+class Upload(val fields: Map<String, String>, val file: ByteArray?)
+
+/** A multipart upload with a file of at most [MAX_UPLOAD_BYTES]; a 400 if the file is too big. */
+internal suspend fun RoutingCall.receiveUpload(): Upload {
+    var file: ByteArray? = null
+    val fields = mutableMapOf<String, String>()
     receiveMultipart(formFieldLimit = MAX_UPLOAD_BYTES + 1).forEachPart { part ->
-        if (part is PartData.FileItem && picture == null) {
+        if (part is PartData.FileItem && file == null) {
             val bytes = part.provider().readRemaining(MAX_UPLOAD_BYTES + 1).readByteArray()
             if (bytes.size > MAX_UPLOAD_BYTES) {
                 part.dispose()
                 Error.text("picture must be at most 10 MB")
             }
-            picture = bytes
+            file = bytes
         }
+        if (part is PartData.FormItem) part.name?.let { fields[it] = part.value }
         part.dispose()
     }
-    return picture ?: Error.text("missing picture")
+    return Upload(fields, file)
 }
 
 /** Every cached view that shows [userID]'s picture or name. */
@@ -184,20 +212,23 @@ fun Route.avatarRoutes() {
     // a competition. With the version the URL changes on every upload, so it's cached for good.
     get("/avatars/{id}") { call.respondImage(ImageKind.AVATAR) }
     get("/images/competitions/{id}") { call.respondImage(ImageKind.COMPETITION) }
+    // A workout's proof photo, by its own random ID: only those who can see the card learn it, and
+    // a new photo gets a new ID, so it's cached for good too.
+    get("/images/workouts/{id}") { call.respondImage(ImageKind.WORKOUT, immutable = true) }
 }
 
 /**
  * The stored picture of [kind] for the `id` in the path. A plain 404 if there isn't one, rather
  * than the JSON API's 400: it's an image URL.
  */
-private suspend fun RoutingCall.respondImage(kind: ImageKind) {
+private suspend fun RoutingCall.respondImage(kind: ImageKind, immutable: Boolean = false) {
     val id = parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     val jpeg = id?.let { withContext(Dispatchers.IO) { Images.storage.get(kind, it) } }
     if (jpeg == null) {
         respond(HttpStatusCode.NotFound)
         return
     }
-    val versioned = request.queryParameters["v"] != null
+    val versioned = immutable || request.queryParameters["v"] != null
     response.header(
         HttpHeaders.CacheControl,
         if (versioned) "public, max-age=31536000, immutable" else "no-cache",

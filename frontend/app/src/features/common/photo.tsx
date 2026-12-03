@@ -1,7 +1,8 @@
 // Picking a square photo — for a profile picture or a competition's picture.
 // The system photo picker (quick to open) hands over the original, then a crop
 // screen lets you move and pinch it into a square. The square is cut out and
-// shrunk here, so what's uploaded is small.
+// shrunk here, so what's uploaded is small. A workout's proof photo is taken or
+// picked whole, and only shrunk.
 
 import { type ReactNode, useRef, useState } from "react"
 import {
@@ -61,6 +62,53 @@ export function showUploadError(title: string, err: unknown) {
                   err instanceof Error ? `\n\n${err.message}` : ""
               }`
     )
+}
+
+/** Longest side of a proof photo as uploaded; the server keeps it at this size. */
+const PROOF_SIZE = 1600
+
+/**
+ * A photo as proof of a workout, taken with the camera or picked from the
+ * library, as an upright JPEG no bigger than [PROOF_SIZE] on its longer side.
+ * Resolves with its file URI, or null if cancelled or the camera's refused.
+ */
+export async function pickProofPhoto(
+    source: "camera" | "library"
+): Promise<string | null> {
+    let result: ImagePicker.ImagePickerResult
+    if (source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync()
+        if (!permission.granted) {
+            Alert.alert(
+                "Camera access is off",
+                "Turn on camera access for Beacc in Settings, or choose a photo from your library."
+            )
+            return null
+        }
+        result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"] })
+    } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ["images"],
+            preferredAssetRepresentationMode:
+                ImagePicker.UIImagePickerPreferredAssetRepresentationMode
+                    .Current
+        })
+    }
+    if (result.canceled) return null
+    // Rendering through the manipulator also turns it upright for good, so the
+    // server, which drops the photo's metadata, doesn't show it on its side.
+    const context = ImageManipulator.manipulate(result.assets[0].uri)
+    const { width, height } = await context.renderAsync()
+    if (Math.max(width, height) > PROOF_SIZE)
+        context.resize(
+            width >= height ? { width: PROOF_SIZE } : { height: PROOF_SIZE }
+        )
+    const image = await context.renderAsync()
+    const saved = await image.saveAsync({
+        format: SaveFormat.JPEG,
+        compress: 0.8
+    })
+    return saved.uri
 }
 
 /** A crop, in the photo's pixels (upright). */

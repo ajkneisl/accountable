@@ -4,9 +4,7 @@ import api.Cache
 import api.Error
 import auth.Auth
 import features.competition.competitionsFor
-import features.goals.GoalResponse
-import features.goals.competitionGoalsView
-import features.goals.goalsView
+import features.competition.shareACompetition
 import features.habits.HabitColor
 import integrations.api.realignDayBuckets
 import io.ktor.http.HttpStatusCode
@@ -73,11 +71,8 @@ data class SelfResponse(
  * @param color The color that stands for them in competitions.
  * @param avatarVersion When their profile picture was last set, or null if they have none.
  * @param bio What they wrote about themselves, or null if they haven't.
- * @param showsGoals Whether they've chosen to show their personal goals on their profile.
- * @param goals Their personal goals with this week's progress. Empty when [showsGoals] is off,
- *   except to themselves.
- * @param competitionGoals Their progress on the goals of the competitions they share with the
- *   viewer (all of theirs, to themselves), each tagged with its competition.
+ * @param showsGoals Whether they show their personal goals on their profile: the activity those
+ *   goals earned, in their profile's feed (`GET /api/feed?actor=`).
  */
 @Serializable
 data class ProfileResponse(
@@ -88,8 +83,6 @@ data class ProfileResponse(
     val avatarVersion: Long? = null,
     val bio: String? = null,
     val showsGoals: Boolean = true,
-    val goals: List<GoalResponse> = emptyList(),
-    val competitionGoals: List<GoalResponse> = emptyList(),
 )
 
 /** Request body for [PUT /user/feed-details]. */
@@ -243,8 +236,7 @@ fun Route.userRoutes() {
         }
 
         // GET /api/users/{id}/profile: yours, or that of someone you share a competition with. To
-        // anyone else they don't exist, the same as for reports. Their goals come with it: their
-        // personal ones unless they've hidden them, and those of the competitions you share.
+        // anyone else they don't exist, the same as for reports. Their activity is the feed's.
         get("/users/{id}/profile") {
             val viewerID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
                 ?: Error.text("invalid token")
@@ -253,12 +245,7 @@ fun Route.userRoutes() {
                     ?: Error.notFound("user")
 
             val user = findUserByID(userID) ?: Error.notFound("user")
-            val self = viewerID == userID
-            // The competitions they share; null for your own profile, which shows all of yours.
-            val shared = if (self) null else competitionsFor(viewerID).map { it.id }.toSet()
-            if (shared != null && competitionsFor(userID).none { it.id in shared }) {
-                Error.notFound("user")
-            }
+            if (viewerID != userID && !shareACompetition(viewerID, userID)) Error.notFound("user")
 
             call.respond(
                 ProfileResponse(
@@ -269,9 +256,6 @@ fun Route.userRoutes() {
                     avatarVersion = user.avatarVersion,
                     bio = user.bio,
                     showsGoals = user.profileGoals,
-                    goals = if (self || user.profileGoals) goalsView(userID) else emptyList(),
-                    competitionGoals =
-                        competitionGoalsView(userID) { shared == null || it in shared },
                 )
             )
         }

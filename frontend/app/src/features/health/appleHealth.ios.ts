@@ -37,13 +37,23 @@ const SLEEP = "HKCategoryTypeIdentifierSleepAnalysis" as const
 const STEPS = "HKQuantityTypeIdentifierStepCount" as const
 /** Distance on foot: walking and running, not cycling or wheelchair. */
 const DISTANCE = "HKQuantityTypeIdentifierDistanceWalkingRunning" as const
+/** Read for a workout's proof: its average and highest heart rate. */
+const HEART_RATE = "HKQuantityTypeIdentifierHeartRate" as const
 const READ_TYPES = [
     WORKOUTS,
     "HKQuantityTypeIdentifierActiveEnergyBurned",
     SLEEP,
     STEPS,
-    DISTANCE
+    DISTANCE,
+    HEART_RATE
 ] as const
+
+/**
+ * Workouts newer than this get their heart rate read as proof. It's a query
+ * per workout, so a backfill of years doesn't make thousands; the feed only
+ * shows the last couple of days anyway.
+ */
+const PROOF_WINDOW_MS = 7 * DAY_MS
 
 let healthKit: HealthKit | null | undefined
 
@@ -271,6 +281,29 @@ function minutes(q: { unit: string; quantity: number }): number {
     }
 }
 
+/** A heart rate statistic in beats per minute, or null if there's none. */
+function bpm(q?: { unit: string; quantity: number }): number | null {
+    if (!q || !(q.quantity > 0)) return null
+    return Math.round(q.unit === "count/s" ? q.quantity * 60 : q.quantity)
+}
+
+/** A distance in meters; 0 if there's none. */
+function meters(q?: { unit: string; quantity: number }): number {
+    if (!q) return 0
+    switch (q.unit) {
+        case "km":
+            return q.quantity * 1000
+        case "mi":
+            return q.quantity * 1609.344
+        case "ft":
+            return q.quantity * 0.3048
+        case "yd":
+            return q.quantity * 0.9144
+        default:
+            return q.quantity
+    }
+}
+
 function kilocalories(q?: { unit: string; quantity: number }): number {
     if (!q) return 0
     return q.unit === "J"
@@ -293,18 +326,37 @@ export async function syncAppleHealthWorkouts(
         filter: { date: { startDate: new Date(since) } }
     })
 
-    // Copy each proxy to plain data and release the native HKWorkout right away.
-    const workouts: ImportedWorkout[] = proxies.map((proxy) => {
-        const w = proxy.toJSON()
-        proxy.dispose()
-        return {
-            externalID: w.uuid,
-            type: workoutType(hk, w.workoutActivityType),
-            durationMin: Math.round(minutes(w.duration)),
-            calories: Math.round(kilocalories(w.totalEnergyBurned)),
-            happenedAt: new Date(w.startDate).getTime()
-        }
-    })
+    // Copy each proxy to plain data and release the native HKWorkout once its
+    // heart rate has been read.
+    const proofSince = Date.now() - PROOF_WINDOW_MS
+    const workouts: ImportedWorkout[] = await Promise.all(
+        proxies.map(async (proxy) => {
+            const w = proxy.toJSON()
+            const happenedAt = new Date(w.startDate).getTime()
+            const heart =
+                happenedAt >= proofSince
+                    ? await proxy
+                          .getStatistic(HEART_RATE, "count/min")
+                          .catch(() => undefined)
+                    : undefined
+            proxy.dispose()
+            const distance = meters(w.totalDistance)
+            return {
+                externalID: w.uuid,
+                type: workoutType(hk, w.workoutActivityType),
+                durationMin: Math.round(minutes(w.duration)),
+                calories: Math.round(kilocalories(w.totalEnergyBurned)),
+                happenedAt,
+                proof: {
+                    heartRateAvg: bpm(heart?.averageQuantity),
+                    heartRateMax: bpm(heart?.maximumQuantity),
+                    distanceMeters: distance > 0 ? Math.round(distance) : null,
+                    device: w.device?.name ?? w.device?.model ?? null,
+                    sourceApp: w.sourceRevision?.source?.name ?? null
+                }
+            }
+        })
+    )
 
     let imported = 0
     for (let i = 0; i < workouts.length; i += IMPORT_PAGE) {

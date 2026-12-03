@@ -4,7 +4,7 @@ import { ContactLink, LegalPage } from "./LegalPage"
 /** Terms of service, served at /tos. */
 export default function Terms() {
     return (
-        <LegalPage title="Terms of Service" updated="December 2, 2026">
+        <LegalPage title="Terms of Service" updated="December 3, 2026">
             <p>
                 These terms cover your use of the Beacc app and website
                 (together, "Beacc"). By creating an account or using Beacc, you
@@ -42,8 +42,13 @@ export default function Terms() {
             <p>Don't:</p>
             <ul>
                 <li>
-                    Use offensive, hateful or impersonating usernames, bios or
-                    competition names, or harass other users.
+                    Use offensive, hateful or impersonating usernames, bios,
+                    comments, photos or competition names, or harass other
+                    users.
+                </li>
+                <li>
+                    Log workouts that didn't happen, or use a photo that isn't
+                    from your own workout as proof.
                 </li>
                 <li>
                     Interfere with the service, try to access other people's

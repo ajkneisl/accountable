@@ -43,6 +43,31 @@ export function HeartIcon({
     )
 }
 
+/** Speech bubble for comments. */
+export function CommentIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path
+                d="M20.5 11.6c0 4.2-3.8 7.4-8.5 7.4-1.2 0-2.3-.2-3.3-.6L4 19.8l1.3-3.6c-1.1-1.3-1.8-2.9-1.8-4.6 0-4.200 3.800-7.400 8.500-7.400s8.500 3.200 8.500 7.400z"
+                {...stroke(color)}
+            />
+        </Svg>
+    )
+}
+
+/** Arrow up, for sending what's been written. */
+export function SendIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path
+                d="M12 19V5M6 11l6-6 6 6"
+                {...stroke(color)}
+                strokeWidth={2.4}
+            />
+        </Svg>
+    )
+}
+
 /** Check mark for done states. */
 export function CheckIcon({ color, size = 24 }: IconProps) {
     return (
