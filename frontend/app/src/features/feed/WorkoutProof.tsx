@@ -122,11 +122,11 @@ function Fact({
     icon?: React.ReactNode
 }) {
     return (
-        <View className="flex-row items-center gap-1.5 rounded-full bg-bg-sunken px-2.5 py-1">
+        <View className="shrink flex-row items-center gap-1.5 rounded-full bg-bg-sunken px-2.5 py-1">
             {icon}
             <Text
                 numberOfLines={1}
-                className="text-[12px] font-medium text-ink-2"
+                className="shrink text-[12px] font-medium text-ink-2"
             >
                 {children}
             </Text>
@@ -172,21 +172,35 @@ export function ProofFacts({
             ]
                 .filter(Boolean)
                 .join(", ")}
-            className="flex-row flex-wrap gap-1.5"
+            className="gap-1.5"
         >
-            {heart && (
-                <Fact
-                    icon={<HeartIcon color={colors.coral} size={13} filled />}
-                >
-                    {heart}
-                </Fact>
+            {/* Heart rate and what recorded it share a line, shrinking to fit
+                rather than wrapping apart. */}
+            {(heart || source) && (
+                <View className="flex-row gap-1.5">
+                    {heart && (
+                        <Fact
+                            icon={
+                                <HeartIcon
+                                    color={colors.coral}
+                                    size={13}
+                                    filled
+                                />
+                            }
+                        >
+                            {heart}
+                        </Fact>
+                    )}
+                    {source ? <Fact>{source}</Fact> : null}
+                </View>
             )}
             {proof.distanceMeters ? (
-                <Fact>
-                    {formatDistance(proof.distanceMeters, distanceUnit)}
-                </Fact>
+                <View className="flex-row">
+                    <Fact>
+                        {formatDistance(proof.distanceMeters, distanceUnit)}
+                    </Fact>
+                </View>
             ) : null}
-            {source ? <Fact>{source}</Fact> : null}
         </View>
     )
 }
