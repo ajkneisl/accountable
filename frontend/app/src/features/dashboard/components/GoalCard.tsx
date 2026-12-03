@@ -29,7 +29,6 @@ import {
 } from "../../../ui/primitives"
 import {
     formatAmount,
-    formatWeekRange,
     goalFill,
     goalOnFill,
     goalTitle,
@@ -166,8 +165,6 @@ export function GoalCard({
             : (week?.total ?? goal.progress)
     const weeklyTarget = weeklyTargetFor(goal)
 
-    const rangeLabel = week ? formatWeekRange(week.weekStart) : "—"
-
     // Daily goals read per day, not as a ×7 weekly sum: the headline is today's
     // value (a past week's daily average) against the daily target, and the
     // week label counts the days the target was hit. Only days the goal was due
@@ -221,9 +218,17 @@ export function GoalCard({
                     <Text className="text-base font-semibold tracking-tight text-ink">
                         {goalTitle(goal)}
                     </Text>
-                    <Text className="text-xs text-ink-3">
-                        {visual.sourceLabel}
-                    </Text>
+                    {/* How the week (or a picked day) is going. The title and
+                        icon already say the source, and the page's heading
+                        names the week. */}
+                    {!notYet && (
+                        <Text numberOfLines={1} className="text-xs text-ink-3">
+                            {dayLabel ??
+                                (daily
+                                    ? `${daysHit} of ${dueDays.length} days`
+                                    : `${weekPct}% of ${limit ? "limit" : "target"}`)}
+                        </Text>
+                    )}
                 </View>
                 {onEdit ? (
                     <Button
@@ -251,7 +256,7 @@ export function GoalCard({
                         {dayLabel ? (
                             // A picked day: its own target for a daily goal (a
                             // weekly target means nothing for one day). The
-                            // footer names the day.
+                            // line under the title names the day.
                             <Text className="text-[11px] text-ink-3">
                                 {daily
                                     ? `/ ${formatAmount(goal.integration, goal.metric, goal.target)} ${unit}`
@@ -266,13 +271,14 @@ export function GoalCard({
                                     daily ? goal.target : weeklyTarget
                                 )}{" "}
                                 {unit}
-                                {/* A weekly goal's week is in the footer already. */}
+                                {/* Today's figure goes unsaid; only a figure that
+                                    isn't today's, or a day off, is named. */}
                                 {daily &&
                                     (offset !== 0
                                         ? " · daily avg"
                                         : isRestDay(goal)
                                           ? " · rest day"
-                                          : " · today")}
+                                          : "")}
                             </Text>
                         )}
                     </View>
@@ -342,29 +348,6 @@ export function GoalCard({
                             </Bar>
                         </View>
                     )}
-
-                    {/* What the figure above covers: a picked day on its own, since
-                the week's tally isn't about that day; otherwise the week, in
-                the same ink as its tally so the dim slash between them recedes. */}
-                    <Mono className="text-center text-[11px] text-ink-3">
-                        {dayLabel ? (
-                            <Text className="font-bold text-ink">
-                                {dayLabel}
-                            </Text>
-                        ) : (
-                            <>
-                                <Text className="text-ink">
-                                    {offset === 0 ? "This week" : rangeLabel}
-                                </Text>
-                                {" / "}
-                                <Text className="font-bold text-ink">
-                                    {daily
-                                        ? `${daysHit} of ${dueDays.length} days`
-                                        : `${weekPct}%`}
-                                </Text>
-                            </>
-                        )}
-                    </Mono>
                 </>
             )}
         </Card>

@@ -1,6 +1,6 @@
-// One habit, laid out like a goal card: today's check-off and the name, the
-// streak as the figure top right (nothing there without one), the heatmap, and
-// the days done as a line under it. The check-off and name toggle today; while
+// One habit, laid out like a goal card: today's check-off and the name, with
+// its schedule and the days done under it, the streak as the figure top right
+// (nothing there without one), and the heatmap. The check-off and name toggle today; while
 // the Habits tab is in edit mode an Edit button takes the figure's place and
 // opens the edit sheet (rename, recolor, delete).
 
@@ -34,6 +34,7 @@ export function HabitCard({
     const checkColor = palette.dark ? onFill.dark : onFill.light
     const days = habit.requiredDays
     const schedule = days && days.length < 7 ? requiredDaysLabel(days) : null
+    const doneLabel = `${habit.total} ${habit.total === 1 ? "day" : "days"} done`
 
     return (
         <Card className="gap-4 p-5">
@@ -70,11 +71,11 @@ export function HabitCard({
                         >
                             {habit.name}
                         </Text>
-                        {schedule && (
-                            <Text className="text-[12px] text-ink-3">
-                                {schedule}
-                            </Text>
-                        )}
+                        <Text className="text-[12px] text-ink-3">
+                            {schedule
+                                ? `${schedule} · ${doneLabel}`
+                                : doneLabel}
+                        </Text>
                     </View>
                 </Pressable>
                 {onEdit ? (
@@ -118,13 +119,6 @@ export function HabitCard({
                 requiredDays={habit.requiredDays}
                 onToggle={onToggle}
             />
-
-            <Mono className="text-center text-[11px] text-ink-3">
-                <Text className="font-bold text-ink">{habit.total}</Text>
-                <Text className="text-ink">
-                    {habit.total === 1 ? " day done" : " days done"}
-                </Text>
-            </Mono>
         </Card>
     )
 }
