@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
+    Keyboard,
     KeyboardAvoidingView,
     Platform,
     Pressable,
@@ -137,6 +138,25 @@ export default function PostScreen() {
     const [draft, setDraft] = useState("")
     const [sending, setSending] = useState(false)
     const [sendError, setSendError] = useState<string | null>(null)
+    const [keyboardUp, setKeyboardUp] = useState(false)
+
+    // With the keyboard up the input bar sits on it, so the home indicator's
+    // or navigation bar's space below it goes.
+    useEffect(() => {
+        const ios = Platform.OS === "ios"
+        const show = Keyboard.addListener(
+            ios ? "keyboardWillShow" : "keyboardDidShow",
+            () => setKeyboardUp(true)
+        )
+        const hide = Keyboard.addListener(
+            ios ? "keyboardWillHide" : "keyboardDidHide",
+            () => setKeyboardUp(false)
+        )
+        return () => {
+            show.remove()
+            hide.remove()
+        }
+    }, [])
 
     const load = useCallback(async () => {
         if (!id) return
@@ -208,10 +228,9 @@ export default function PostScreen() {
 
     return (
         <SafeAreaView edges={["top"]} className="flex-1 bg-bg">
-            <KeyboardAvoidingView
-                className="flex-1"
-                behavior={Platform.OS === "ios" ? "padding" : undefined}
-            >
+            {/* Padding on Android too: drawn edge to edge, its window no longer
+                shrinks for the keyboard, which would cover the input bar. */}
+            <KeyboardAvoidingView className="flex-1" behavior="padding">
                 <ScrollView
                     ref={scroll}
                     keyboardShouldPersistTaps="handled"
@@ -279,7 +298,11 @@ export default function PostScreen() {
 
                 {post && (
                     <View
-                        style={{ paddingBottom: Math.max(insets.bottom, 10) }}
+                        style={{
+                            paddingBottom: keyboardUp
+                                ? 10
+                                : Math.max(insets.bottom, 10)
+                        }}
                         className="gap-2 border-t border-line-2 bg-bg px-4 pt-2.5"
                     >
                         {sendError !== null && (
