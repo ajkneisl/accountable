@@ -70,7 +70,9 @@ fi
 say "Building the release bundle (API: $API_URL)"
 (cd android && EXPO_PUBLIC_API_URL=$API_URL NODE_ENV=production ./gradlew bundleRelease) \
     >>"$LOG" 2>&1 || {
-    grep -E "error|FAILURE|What went wrong" -A3 "$LOG" | head -30 >&2
+    # sed, not head: head exits early, and under pipefail the writer it cuts off
+    # (SIGPIPE, 141) would end the script here, before the errors are shown.
+    grep -E "error|FAILURE|What went wrong" -A3 "$LOG" | sed -n '1,30p' >&2 || true
     exit 1
 }
 

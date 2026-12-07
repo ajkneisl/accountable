@@ -63,7 +63,9 @@ EXPO_PUBLIC_API_URL=$API_URL xcodebuild archive \
     DEVELOPMENT_TEAM=$TEAM_ID \
     COMPILER_INDEX_STORE_ENABLE=NO \
     >"$LOG" 2>&1 || {
-    grep -E "error:" "$LOG" | sort -u | head -20 >&2
+    # sed, not head: head exits early, and under pipefail the writer it cuts off
+    # (SIGPIPE, 141) would end the script here, before the errors are shown.
+    grep -aE "error:" "$LOG" | sort -u | sed -n '1,20p' >&2 || true
     exit 1
 }
 
@@ -102,7 +104,8 @@ xcodebuild -exportArchive \
     -exportPath "$WORK/export" \
     -allowProvisioningUpdates \
     >>"$LOG" 2>&1 || {
-    grep -iE "error" "$LOG" | sort -u | head -20 >&2
+    # "error:" alone: a bare "error" also matches every clang -Werror flag.
+    grep -aE "error:" "$LOG" | sort -u | sed -n '1,20p' >&2 || true
     exit 1
 }
 
