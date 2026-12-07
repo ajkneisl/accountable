@@ -42,12 +42,31 @@ node -e '
 # ------------------------------------------------------------------- prebuild
 
 say "Generating the native project"
-CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild -p ios --clean
+# Production, like the Release bundle, so app.config.js reads .env.production
+# (prebuild defaults to development and would miss the Google iOS client ID).
+NODE_ENV=production CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild -p ios --clean
 
 BUILT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" ios/Beacc/Info.plist)
 if [[ $BUILT != "$NEXT" ]]; then
     echo "Info.plist has build $BUILT, expected $NEXT" >&2
     exit 1
+fi
+
+# The bundle turns the Google button on when it has the iOS client ID; without
+# the matching URL scheme in Info.plist, signing in would fail.
+GOOGLE_IOS_CLIENT_ID=$(NODE_ENV=production node -e '
+    require("@expo/env").load(".", { silent: true })
+    process.stdout.write(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? "")
+')
+if [[ -n $GOOGLE_IOS_CLIENT_ID ]]; then
+    SCHEME=com.googleusercontent.apps.${GOOGLE_IOS_CLIENT_ID%.apps.googleusercontent.com}
+    if ! grep -q "$SCHEME" ios/Beacc/Info.plist; then
+        echo "Info.plist is missing the Google Sign-In URL scheme $SCHEME" >&2
+        exit 1
+    fi
+    say "Google Sign-In on"
+else
+    say "Google Sign-In off (no EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID)"
 fi
 
 # -------------------------------------------------------------------- archive

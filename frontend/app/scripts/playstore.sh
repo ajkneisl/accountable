@@ -58,7 +58,8 @@ VERSION=$(node -p 'require("./app.json").expo.version')
 # ------------------------------------------------------------------- prebuild
 
 say "Generating the native project"
-CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild -p android --clean >"$LOG" 2>&1
+# Production, like the release bundle, so app.config.js reads .env.production.
+NODE_ENV=production CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild -p android --clean >"$LOG" 2>&1
 
 if ! grep -q BEACC_UPLOAD_STORE_FILE android/app/build.gradle; then
     echo "android/app/build.gradle isn't set up for the upload key" >&2
