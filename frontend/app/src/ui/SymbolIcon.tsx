@@ -11,6 +11,7 @@ export type AppSymbol =
     | "square.grid.2x2.fill"
     | "trophy.fill"
     | "figure.run"
+    | "sparkles"
 
 export type SymbolIconProps = {
     name: AppSymbol
@@ -80,6 +81,13 @@ function glyph(name: AppSymbol, color: ColorValue) {
                         {...s}
                     />
                 </>
+            )
+        case "sparkles":
+            return (
+                <Path
+                    d="M10 4.5c.6 3.6 1.9 4.9 5.5 5.5-3.6.6-4.9 1.9-5.5 5.5-.6-3.6-1.9-4.9-5.5-5.5 3.6-.6 4.9-1.9 5.5-5.5zM17.5 14c.3 1.8 1 2.5 2.8 2.8-1.8.3-2.5 1-2.8 2.8-.3-1.8-1-2.5-2.8-2.8 1.8-.3 2.5-1 2.8-2.8z"
+                    {...s}
+                />
             )
     }
 }

@@ -158,7 +158,7 @@ export function AddWorkoutSheet({
     onCreated: () => void
 }) {
     const api = useApi()
-    const [type, setType] = useState<WorkoutType>("RUN")
+    const [type, setType] = useState<WorkoutType>("WEIGHTLIFTING")
     const [ago, setAgo] = useState(0)
     // Left blank rather than guessed: these feed into goals and what others see.
     const [duration, setDuration] = useState("")

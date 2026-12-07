@@ -226,7 +226,7 @@ function AppleHealthRow({ first }: { first: boolean }) {
                 !health.supported
                     ? "Unavailable on this device"
                     : !health.connected
-                      ? "Import workouts, sleep, steps and distance automatically."
+                      ? "Workouts, sleep, steps and distance."
                       : health.syncing
                         ? "Syncing…"
                         : health.lastSync
@@ -282,7 +282,7 @@ function ScreenTimeRow({ first }: { first: boolean }) {
                 !screenTime.supported
                     ? "Unavailable on this device"
                     : !screenTime.connected
-                      ? "Track screen time against a daily or weekly limit."
+                      ? "Set a limit on time spent in apps."
                       : screenTime.syncing
                         ? "Syncing screen time…"
                         : lastEventAt === null

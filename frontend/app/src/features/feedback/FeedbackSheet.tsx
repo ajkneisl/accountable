@@ -83,7 +83,6 @@ export function FeedbackSheet({ onClose }: { onClose: () => void }) {
     return (
         <Sheet
             title="Send feedback"
-            description="Found a bug, or have an idea? It goes straight to the people who make Beacc."
             onClose={onClose}
             action={{ label: "Send", onPress: () => void send(), busy }}
         >

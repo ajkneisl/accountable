@@ -14,6 +14,7 @@ import { FeedCard } from "../../../features/feed/FeedCard"
 import { FeedIntroCard } from "../../../features/feed/FeedIntroCard"
 import { useFeed } from "../../../features/feed/useFeed"
 import { useHabits } from "../../../features/habits/HabitsData"
+import { MissingConnectionsCard } from "../../../features/integration/MissingConnections"
 import {
     GetStartedCard,
     TOUR,
@@ -153,6 +154,7 @@ export default function Home() {
         >
             <PageTitle>Beacc</PageTitle>
             <WalkthroughAutoStart fresh={fresh} />
+            <MissingConnectionsCard goals={allGoals} />
 
             {fresh ? (
                 <GetStartedCard />

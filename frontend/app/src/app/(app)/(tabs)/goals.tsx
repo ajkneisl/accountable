@@ -16,6 +16,7 @@ import { useAppData } from "../../../features/common/AppData"
 import { CompetitionIcon } from "../../../features/competition/components/CompetitionIcon"
 import { GoalCard } from "../../../features/dashboard/components/GoalCard"
 import { StreakSection } from "../../../features/dashboard/components/StreaksCard"
+import { MissingConnectionsCard } from "../../../features/integration/MissingConnections"
 import {
     formatWeekRange,
     goalKey,
@@ -155,6 +156,8 @@ export default function Goals() {
                     <Text className="text-[13px] text-coral-ink">{error}</Text>
                 </Card>
             )}
+
+            <MissingConnectionsCard goals={allGoals} />
 
             {allGoals.length === 0 && loading && (
                 <View className="items-center py-10">

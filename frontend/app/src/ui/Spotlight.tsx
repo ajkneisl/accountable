@@ -439,11 +439,14 @@ function Overlay({
     )
 }
 
-/** A segment per step, filled up to this one. */
+/**
+ * A segment per step, filled up to this one. Extra room below it, as the
+ * title's tight line height puts its letters right at the top of its box.
+ */
 function Progress({ count, index }: { count: number; index: number }) {
     return (
         <View
-            className="flex-row items-center gap-1"
+            className="mb-2 flex-row items-center gap-1"
             accessible
             accessibilityLabel={`Step ${index + 1} of ${count}`}
         >

@@ -99,6 +99,12 @@ export async function providerToken(
             }
         } catch (err) {
             if (hasCode(err, "ERR_REQUEST_CANCELED")) return null
+            // Apple's catch-all (ASAuthorizationError 1000), with nothing more
+            // to go on: most often no Apple Account signed in on the device.
+            if (hasCode(err, "ERR_REQUEST_UNKNOWN"))
+                throw new Error(
+                    "Apple couldn't finish signing in. Check that you're signed in to your Apple Account in the Settings app, then try again."
+                )
             throw err
         }
     }

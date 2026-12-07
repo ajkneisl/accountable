@@ -80,6 +80,8 @@ const STALE_MS = 5 * 60_000
 interface AppleHealth {
     supported: boolean
     connected: boolean
+    /** Whether [connected] has been read back from storage yet, after launch. */
+    restored: boolean
     syncing: boolean
     lastSync: number | null
     error: string | null
@@ -253,6 +255,7 @@ export function AppleHealthProvider({ children }: { children: ReactNode }) {
     const { reload } = useAppData()
     const supported = useMemo(isAppleHealthSupported, [])
     const [connected, setConnected] = useState(false)
+    const [restored, setRestored] = useState(!supported)
     const [lastSync, setLastSync] = useState<number | null>(null)
     const [syncing, setSyncing] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -305,7 +308,9 @@ export function AppleHealthProvider({ children }: { children: ReactNode }) {
             lastSyncRef.current = last
             const isConnected =
                 flag === "1" ||
-                (flag !== "0" && (await hasRequestedAppleHealthAccess()))
+                (flag !== "0" &&
+                    (await hasRequestedAppleHealthAccess().catch(() => false)))
+            setRestored(true)
             if (isConnected) {
                 setConnected(true)
                 if (flag !== "1") await writeKey(CONNECTED_KEY, "1")
@@ -377,6 +382,7 @@ export function AppleHealthProvider({ children }: { children: ReactNode }) {
         () => ({
             supported,
             connected,
+            restored,
             syncing,
             lastSync,
             error,
@@ -387,6 +393,7 @@ export function AppleHealthProvider({ children }: { children: ReactNode }) {
         [
             supported,
             connected,
+            restored,
             syncing,
             lastSync,
             error,

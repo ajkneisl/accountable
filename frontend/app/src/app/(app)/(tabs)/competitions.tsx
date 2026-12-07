@@ -15,6 +15,7 @@ import { AddCard, Card, Chip, PageTitle } from "../../../ui/primitives"
 import { useAppData } from "../../../features/common/AppData"
 import { CompetitionIcon } from "../../../features/competition/components/CompetitionIcon"
 import { CompetitionSheet } from "../../../features/competition/components/CompetitionSheet"
+import { MissingConnectionsCard } from "../../../features/integration/MissingConnections"
 import { pendingJoinCodeAtom } from "../../../features/competition/pendingJoin"
 import {
     type CompetitionRank,
@@ -66,6 +67,11 @@ export default function Competitions() {
             topRight={<SettingsButton />}
         >
             <PageTitle>Competitions</PageTitle>
+
+            <MissingConnectionsCard
+                goals={data.competitionGoals}
+                scope="competitions"
+            />
 
             {competitions.length === 0 ? (
                 loading ? (

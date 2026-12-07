@@ -7,17 +7,20 @@
 // offers whatever they still haven't done (connect an app, set a goal, start
 // a competition).
 
-import { useCallback, useEffect, useRef } from "react"
-import { Text, View } from "react-native"
+import { type ReactNode, useCallback, useEffect, useRef } from "react"
+import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
 import { useAtomValue } from "jotai"
 import * as SecureStore from "expo-secure-store"
 import { userAtom } from "../../auth"
+import { useColors } from "../../theme"
 import { type SpotlightStep, useSpotlight } from "../../ui/Spotlight"
-import { Button, Card, Eyebrow } from "../../ui/primitives"
+import { SymbolIcon } from "../../ui/SymbolIcon"
+import { Card, Eyebrow, IntegrationIcon } from "../../ui/primitives"
 import { useAppData } from "../common/AppData"
 import { useHabits } from "../habits/HabitsData"
 import { useAppleHealth } from "../health/AppleHealthData"
+import { HEALTH_SOURCE } from "../health/healthName"
 
 /** Ids of the {@link SpotlightTarget}s the walkthrough points at. */
 export const TOUR = {
@@ -34,6 +37,9 @@ const seenKey = (userID: string) => `accountable_tour_seen_${userID}`
 
 /** Time for Home to come forward and lay out before measuring it. */
 const SETTLE_MS = 450
+
+/** Dark text and icons on a lime fill, in either appearance. */
+const ON_FILL = "#16100c"
 
 function plural(n: number, noun: string) {
     return `${n} ${noun}${n === 1 ? "" : "s"}`
@@ -56,8 +62,8 @@ export function useWalkthrough() {
     const steps = useCallback((): SpotlightStep[] => {
         const finish: SpotlightStep = !connected
             ? {
-                  title: "Start with an app",
-                  body: "Connect one of the apps you already use, and set a goal on it. Your progress fills in from there.",
+                  title: "Connect an app",
+                  body: "Goals use data from your apps. Connect one to get started.",
                   action: {
                       label: "Connect an app",
                       run: () =>
@@ -69,81 +75,81 @@ export function useWalkthrough() {
               }
             : goals === 0
               ? {
-                    title: "Now, a goal",
-                    body: "Your apps are connected. Give yourself something to aim for this week.",
+                    title: "Set a goal",
+                    body: "Your apps are connected. Next, set a goal to track.",
                     action: { label: "Set a goal", run: openNewGoal }
                 }
               : competitions === 0
                 ? {
-                      title: "Bring some friends",
-                      body: "Goals get done when friends are watching. Start a competition and invite them with a code.",
+                      title: "Add friends",
+                      body: "Start a competition and send friends the code.",
                       action: {
                           label: "Start a competition",
                           run: () => router.navigate("/competitions")
                       }
                   }
                 : {
-                      title: "You're all set",
-                      body: "Everything's in place. Go get today done."
+                      title: "You're set",
+                      body: "That's the tour."
                   }
 
         return [
             {
                 title: user ? `Welcome, ${user.username}` : "Welcome",
-                body: "Beacc tracks your goals from the apps you already use and shares the wins with friends. Here's the 30-second tour."
+                body: "Beacc tracks your goals using data from your apps, and shows your progress to friends. This takes 30 seconds."
             },
             {
                 target: TOUR.settings,
                 shape: "circle",
-                title: "Connect your apps",
+                title: "Settings",
                 body: connected
-                    ? "Your connected apps live behind the gear. Add more, or choose what friends see."
-                    : "GitHub, LeetCode, Chess.com, Apple Health and more live behind the gear. Connect one and your progress fills in by itself."
+                    ? "Manage your apps and what friends can see here."
+                    : `Connect GitHub, LeetCode, Chess.com, ${HEALTH_SOURCE} and more here.`
             },
             {
                 target: TOUR.sync,
                 shape: "circle",
-                title: "Sync anytime",
-                body: "Progress syncs on its own through the day. Tap here to pull in the latest right now."
+                title: "Sync",
+                body: "Your progress syncs on its own. Tap here to sync now."
             },
             {
                 target: TOUR.workout,
                 shape: "circle",
                 title: "Log a workout",
-                body: "Trained without your watch? Log it here, with a photo as proof."
+                body: "Add a workout by hand, with a photo."
             },
             {
                 target: TOUR.goalsTab,
                 shape: "circle",
-                title: "Set goals",
+                title: "Goals",
                 body:
                     goals === 0
-                        ? "Pick a target, like 5 commits a week or 8,000 steps a day, and watch it tick up as your apps sync."
-                        : `You have ${plural(goals, "goal")}. They tick up by themselves as your apps sync.`
+                        ? "Set targets, like 5 commits a week or 8,000 steps a day. They update when your apps sync."
+                        : `You have ${plural(goals, "goal")}. They update when your apps sync.`
             },
             {
                 target: TOUR.habitsTab,
                 shape: "circle",
-                title: "Build habits",
+                title: "Habits",
                 body:
                     habitCount === 0
-                        ? "For what no app can see, like reading or stretching. Check them off each day to keep the streak alive."
-                        : `${plural(habitCount, "habit")} so far. Check them off each day to keep the streak alive.`
+                        ? "Track things no app records, like reading. Check them off each day."
+                        : `You have ${plural(habitCount, "habit")}. Check them off each day.`
             },
             {
                 target: TOUR.competitionsTab,
                 shape: "circle",
-                title: "Compete with friends",
+                title: "Competitions",
                 body:
                     competitions === 0
-                        ? "Start a competition or join one with a code. You'll see each other's progress, and can cheer it on."
-                        : `You're in ${plural(competitions, "competition")}. The standings live here.`
+                        ? "Start a competition or join one with a code to see each other's progress."
+                        : `You're in ${plural(competitions, "competition")}. See the standings here.`
             },
             {
                 target: TOUR.homeTab,
                 shape: "circle",
-                title: "Your day at a glance",
-                body: "Home has today's goals up top, and what everyone got done below."
+                title: "Home",
+                body: "Today's goals are at the top. What friends did is below."
             },
             finish
         ]
@@ -194,28 +200,156 @@ export function WalkthroughAutoStart({ fresh }: { fresh: boolean }) {
     return null
 }
 
-/** On Home while there's nothing to show yet: the tour again, or straight to a goal. */
-export function GetStartedCard() {
-    const { start, running } = useWalkthrough()
-    const { openNewGoal } = useAppData()
-    // Hidden while the tour runs, so it doesn't sit under the spotlight.
-    if (running) return null
+/** The apps shown on the Connect card, as a sample of what's there. */
+const SAMPLE_APPS = ["github", "leetcode", "chess_com", "apple_steps"]
+
+/** One tile of {@link GetStartedCard}: an icon over what it does. */
+function StartTile({
+    icon,
+    title,
+    body,
+    onPress
+}: {
+    icon: ReactNode
+    title: string
+    body: string
+    onPress: () => void
+}) {
     return (
-        <Card className="gap-3 p-5">
-            <Eyebrow>Get started</Eyebrow>
-            <Text className="text-[15px] leading-[21px] text-ink">
-                Set a goal and it fills in from the apps you already use. New
-                here? The tour shows you around in 30 seconds.
-            </Text>
-            <View className="flex-row gap-2">
-                <Button label="Set a goal" size="sm" onPress={openNewGoal} />
-                <Button
-                    label="Take the tour"
-                    variant="line"
-                    size="sm"
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${title}. ${body}`}
+            onPress={onPress}
+            className="flex-1 active:opacity-70"
+        >
+            <Card className="flex-1 gap-3 p-4">
+                <View className="h-10 flex-row items-center">{icon}</View>
+                <View className="gap-1">
+                    <Text className="text-[16px] font-semibold tracking-tight text-ink">
+                        {title}
+                    </Text>
+                    <Text className="text-[13px] leading-[18px] text-ink-3">
+                        {body}
+                    </Text>
+                </View>
+            </Card>
+        </Pressable>
+    )
+}
+
+/** A rounded square holding a tile's icon. */
+function IconTile({
+    accent = false,
+    children
+}: {
+    accent?: boolean
+    children: ReactNode
+}) {
+    return (
+        <View
+            className={`h-10 w-10 items-center justify-center rounded-[12px] ${
+                accent ? "bg-lime" : "bg-bg-sunken"
+            }`}
+        >
+            {children}
+        </View>
+    )
+}
+
+/**
+ * On Home while there's nothing to show yet: a grid of first steps (the tour,
+ * connecting an app, a goal, a habit), each a tap away.
+ */
+export function GetStartedCard() {
+    const colors = useColors()
+    const { start } = useWalkthrough()
+    const { data, openNewGoal } = useAppData()
+    const { openNewHabit } = useHabits()
+    const health = useAppleHealth()
+    const connected =
+        data.integrations.some((i) => i.enabled) || health.connected
+    return (
+        <View className="gap-3">
+            <Eyebrow className="px-1">Get started</Eyebrow>
+            <View className="flex-row gap-3">
+                <StartTile
+                    icon={
+                        <IconTile accent>
+                            <SymbolIcon
+                                name="sparkles"
+                                size={18}
+                                frame={22}
+                                color={ON_FILL}
+                            />
+                        </IconTile>
+                    }
+                    title="Take the tour"
+                    body="See what each tab does."
                     onPress={start}
                 />
+                <StartTile
+                    icon={
+                        <View className="flex-row">
+                            {SAMPLE_APPS.map((app, i) => (
+                                <View
+                                    key={app}
+                                    style={{
+                                        marginLeft: i === 0 ? 0 : -8,
+                                        borderColor: colors.bgCard
+                                    }}
+                                    className="h-10 w-10 items-center justify-center rounded-full border-2 bg-bg-sunken"
+                                >
+                                    <IntegrationIcon name={app} size={18} />
+                                </View>
+                            ))}
+                        </View>
+                    }
+                    title="Connect an app"
+                    body={
+                        connected
+                            ? "Add or manage your apps."
+                            : `Track progress from the apps you already use.`
+                    }
+                    onPress={() =>
+                        router.push({
+                            pathname: "/settings",
+                            params: { tab: "integrations" }
+                        })
+                    }
+                />
             </View>
-        </Card>
+            <View className="flex-row gap-3">
+                <StartTile
+                    icon={
+                        <IconTile>
+                            <SymbolIcon
+                                name="target"
+                                size={18}
+                                frame={22}
+                                color={colors.ink2}
+                            />
+                        </IconTile>
+                    }
+                    title="Set a goal"
+                    body="Pick something to track each day or week."
+                    onPress={openNewGoal}
+                />
+                <StartTile
+                    icon={
+                        <IconTile>
+                            <SymbolIcon
+                                name="square.grid.2x2.fill"
+                                size={18}
+                                frame={22}
+                                color={colors.ink2}
+                            />
+                        </IconTile>
+                    }
+                    title="Add a habit"
+                    body="Check it off once a day."
+                    onPress={openNewHabit}
+                />
+            </View>
+        </View>
     )
 }

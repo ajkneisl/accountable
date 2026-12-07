@@ -438,41 +438,39 @@ function GeneralTab() {
                         <CameraIcon color={colors.bg} size={13} />
                     </View>
                 </Pressable>
-                <View className="flex-1">
-                    <Text className="text-[19px] font-bold tracking-tight text-ink">
-                        {user?.username ?? "—"}
-                    </Text>
-                    <Text numberOfLines={1} className="text-[14px] text-ink-3">
-                        {user
-                            ? `Member since ${DATE_FMT.format(new Date(user.createdAt))}`
-                            : "—"}
-                    </Text>
-                </View>
-                <Button
-                    label="Sign out"
-                    variant="line"
-                    size="sm"
-                    onPress={onSignOut}
-                />
+                {/* The name opens the profile, where the bio's edited. */}
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="View your profile"
+                    disabled={!user}
+                    onPress={user ? () => openProfile(user.userID) : undefined}
+                    hitSlop={8}
+                    className="flex-1 flex-row items-center gap-3 active:opacity-60"
+                >
+                    <View className="flex-1">
+                        <Text className="text-[19px] font-bold tracking-tight text-ink">
+                            {user?.username ?? "—"}
+                        </Text>
+                        <Text
+                            numberOfLines={1}
+                            className="text-[14px] text-ink-3"
+                        >
+                            {user
+                                ? `Member since ${DATE_FMT.format(new Date(user.createdAt))}`
+                                : "—"}
+                        </Text>
+                    </View>
+                    <Text className="text-[18px] text-ink-3">›</Text>
+                </Pressable>
             </Card>
 
-            {/* The card above already has the name and the joining date. */}
+            {/* The card above has the name, profile and picture. */}
             <Section title="Account">
                 <Row
                     first
-                    label="Profile"
-                    value={user?.bio ? "View" : "Add a bio"}
-                    onPress={user ? () => openProfile(user.userID) : undefined}
-                />
-                <Row
                     label="Email"
                     value={user?.email ?? "—"}
                     onPress={() => setSheet("email")}
-                />
-                <Row
-                    label="Profile picture"
-                    value={hasPicture ? "Change" : "Add"}
-                    onPress={avatar.open}
                 />
                 <Row
                     label="Color"
@@ -507,8 +505,17 @@ function GeneralTab() {
             <Section>
                 <Pressable
                     accessibilityRole="button"
+                    onPress={onSignOut}
+                    className="items-center py-3.5 active:opacity-60"
+                >
+                    <Text className="text-[15px] font-medium text-ink">
+                        Sign out
+                    </Text>
+                </Pressable>
+                <Pressable
+                    accessibilityRole="button"
                     onPress={() => setSheet("delete")}
-                    className="items-center py-3.5"
+                    className="items-center border-t border-line-2 py-3.5 active:opacity-60"
                 >
                     <Text className="text-[15px] font-medium text-coral-ink">
                         Delete account
