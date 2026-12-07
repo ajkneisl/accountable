@@ -20,6 +20,7 @@ import {
     useNotificationRouting
 } from "../../features/notifications/notifications"
 import { ScreenTimeProvider } from "../../features/screenTime/ScreenTimeData"
+import { SpotlightProvider } from "../../ui/Spotlight"
 
 export default function AppLayout() {
     const api = useApi()
@@ -46,18 +47,20 @@ export default function AppLayout() {
             <AppleHealthProvider>
                 <ScreenTimeProvider>
                     <HabitsProvider>
-                        <Stack screenOptions={{ headerShown: false }}>
-                            <Stack.Screen name="(tabs)" />
-                            <Stack.Screen
-                                name="competition/[id]/index"
-                                options={{ presentation: "card" }}
-                            />
-                            <Stack.Screen name="competition/[id]/settings" />
-                            <Stack.Screen name="integrations/[name]" />
-                            <Stack.Screen name="profile/[id]" />
-                            <Stack.Screen name="post/[id]" />
-                            <Stack.Screen name="settings" />
-                        </Stack>
+                        <SpotlightProvider>
+                            <Stack screenOptions={{ headerShown: false }}>
+                                <Stack.Screen name="(tabs)" />
+                                <Stack.Screen
+                                    name="competition/[id]/index"
+                                    options={{ presentation: "card" }}
+                                />
+                                <Stack.Screen name="competition/[id]/settings" />
+                                <Stack.Screen name="integrations/[name]" />
+                                <Stack.Screen name="profile/[id]" />
+                                <Stack.Screen name="post/[id]" />
+                                <Stack.Screen name="settings" />
+                            </Stack>
+                        </SpotlightProvider>
                     </HabitsProvider>
                 </ScreenTimeProvider>
             </AppleHealthProvider>

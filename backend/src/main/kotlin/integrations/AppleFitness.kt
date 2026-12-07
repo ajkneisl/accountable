@@ -581,3 +581,45 @@ suspend fun removeWorkoutPhoto(photoID: UUID): UUID? {
 suspend fun workoutPhotoExists(photoID: UUID): Boolean = suspendTransaction {
     AppleFitnessWorkouts.selectAll().where { AppleFitnessWorkouts.photoID eq photoID }.limit(1).any()
 }
+
+/** What [setImportedWorkoutPhoto] did. */
+enum class PhotoChange {
+    CHANGED,
+    /** [userID] has no such workout. */
+    MISSING,
+    /** It was logged by hand, so it keeps the photo it was logged with. */
+    MANUAL,
+}
+
+/**
+ * Put [photoID] on [userID]'s workout [workoutID], one Apple Health or Health Connect recorded, or
+ * take its photo off when null. The photo it had is deleted. The photo is optional there, unlike on
+ * a manual workout, where it's the proof and stays.
+ */
+suspend fun setImportedWorkoutPhoto(userID: UUID, workoutID: UUID, photoID: UUID?): PhotoChange {
+    var replaced: UUID? = null
+    val change = suspendTransaction {
+        val row =
+            AppleFitnessWorkouts.selectAll()
+                .where {
+                    (AppleFitnessWorkouts.id eq workoutID) and
+                        (AppleFitnessWorkouts.userID eq userID)
+                }
+                .limit(1)
+                .firstOrNull() ?: return@suspendTransaction PhotoChange.MISSING
+        if (row[AppleFitnessWorkouts.entrySource] == WorkoutSource.MANUAL)
+            return@suspendTransaction PhotoChange.MANUAL
+        replaced = row[AppleFitnessWorkouts.photoID]
+        AppleFitnessWorkouts.update({ AppleFitnessWorkouts.id eq workoutID }) {
+            it[AppleFitnessWorkouts.photoID] = photoID
+        }
+        PhotoChange.CHANGED
+    }
+    replaced
+        ?.takeIf { it != photoID }
+        ?.let { old ->
+            runCatching { Images.storage.delete(ImageKind.WORKOUT, old) }
+                .onFailure { log.warn("couldn't delete workout photo {}", old, it) }
+        }
+    return change
+}

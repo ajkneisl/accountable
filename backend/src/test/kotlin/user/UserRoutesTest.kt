@@ -1,5 +1,6 @@
 package com.accountable.user
 
+import auth.UserIdentities
 import auth.LoginRequest
 import auth.RefreshRequest
 import auth.RegisterRequest
@@ -55,7 +56,7 @@ class UserRoutesTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities)
             RefreshTokens.deleteAll()
             Users.deleteAll()
         }

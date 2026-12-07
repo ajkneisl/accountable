@@ -99,17 +99,25 @@ object Auth {
      */
     fun login(username: String, plainPassword: String): TokenResponse {
         val user = findUserByUsername(username) ?: Error.unauthorized("invalid credentials")
+        // Made with Apple or Google: there's no password to match.
+        if (!user.hasPassword) Error.unauthorized("invalid credentials")
         val ok = BCrypt.verifyer().verify(plainPassword.toCharArray(), user.password).verified
         if (!ok) Error.unauthorized("invalid credentials")
         return issueTokens(user)
     }
 
     /**
-     * Change [userID]'s password after checking [currentPassword]. Every existing session is
+     * Change [userID]'s password after checking [currentPassword], or set one on an account made
+     * with Apple or Google after checking [proof] (see [requireOwner]). Every existing session is
      * revoked, and a fresh token pair is returned so the caller stays signed in.
      */
-    fun changePassword(userID: UUID, currentPassword: String, newPassword: String): TokenResponse {
-        val user = requirePassword(userID, currentPassword)
+    fun changePassword(
+        userID: UUID,
+        currentPassword: String?,
+        newPassword: String,
+        proof: IdentityProof? = null,
+    ): TokenResponse {
+        val user = requireOwner(userID, currentPassword, proof)
         val errors = passwordErrors(newPassword)
         if (errors.isNotEmpty()) MultiError.texts(errors)
 
@@ -118,9 +126,9 @@ object Auth {
         return issueTokens(user)
     }
 
-    /** Change [userID]'s email after checking [currentPassword]. */
-    fun changeEmail(userID: UUID, currentPassword: String, email: String) {
-        val user = requirePassword(userID, currentPassword)
+    /** Change [userID]'s email after checking [currentPassword] or [proof] (see [requireOwner]). */
+    fun changeEmail(userID: UUID, currentPassword: String?, email: String, proof: IdentityProof? = null) {
+        val user = requireOwner(userID, currentPassword, proof)
         val trimmed = email.trim()
         if (trimmed.isBlank()) Error.text("email must not be blank")
         if (trimmed.length > 320) Error.text("email must be at most 320 characters")
@@ -129,9 +137,12 @@ object Auth {
         updateEmail(userID, trimmed)
     }
 
-    /** Permanently delete [userID] and all of its data after checking [currentPassword]. */
-    fun deleteAccount(userID: UUID, currentPassword: String) {
-        requirePassword(userID, currentPassword)
+    /**
+     * Permanently delete [userID] and all of its data after checking [currentPassword] or [proof]
+     * (see [requireOwner]).
+     */
+    fun deleteAccount(userID: UUID, currentPassword: String?, proof: IdentityProof? = null) {
+        requireOwner(userID, currentPassword, proof)
         purgeAccount(userID)
     }
 
@@ -142,7 +153,16 @@ object Auth {
             runCatching { workoutPhotosOf(userID) }
                 .onFailure { log.warn("couldn't list the workout photos of {}", userID, it) }
                 .getOrDefault(emptyList())
+        val appleTokens =
+            runCatching { SocialAuth.appleTokensOf(userID) }
+                .onFailure { log.warn("couldn't list the Apple tokens of {}", userID, it) }
+                .getOrDefault(emptyList())
         deleteUser(userID)
+        // Apple asks that a deleted account's Sign in with Apple be revoked, so it's gone there too.
+        appleTokens.forEach { token ->
+            runCatching { AppleTokens.revoke(token) }
+                .onFailure { log.warn("couldn't revoke an Apple token of deleted user {}", userID, it) }
+        }
         // The account is gone either way; a picture left behind is only orphaned.
         runCatching { Images.storage.delete(ImageKind.AVATAR, userID) }
             .onFailure { log.warn("couldn't delete the picture of deleted user {}", userID, it) }
@@ -158,10 +178,18 @@ object Auth {
      */
     internal fun requirePassword(userID: UUID, password: String): User {
         val user = findUserByID(userID) ?: Error.notFound("user")
+        if (!user.hasPassword) Error.text("This account has no password. Confirm with Apple or Google instead.")
         val ok = BCrypt.verifyer().verify(password.toCharArray(), user.password).verified
         if (!ok) Error.text("current password is incorrect")
         return user
     }
+
+    /**
+     * Confirm it's [userID]'s owner before a change to the account: by [proof], a fresh identity
+     * token from an Apple or Google account connected to it, or else by [currentPassword].
+     */
+    internal fun requireOwner(userID: UUID, currentPassword: String?, proof: IdentityProof?): User =
+        if (proof != null) SocialAuth.confirm(userID, proof) else requirePassword(userID, currentPassword ?: "")
 
     /** Strength rules shared by registration, password changes and resets. */
     internal fun passwordErrors(password: String): List<String> = buildList {
@@ -223,7 +251,7 @@ object Auth {
     }
 
     /** Issue tokens for a [user], in exchange for the refresh token [replaces] if there was one. */
-    private fun issueTokens(user: User, replaces: String? = null): TokenResponse {
+    internal fun issueTokens(user: User, replaces: String? = null): TokenResponse {
         val access = JwtConfig.issueAccessToken(user.id, user.username)
         val refreshValue = generateOpaqueToken()
         val refresh = createToken(refreshValue, user.id, replaces = replaces)

@@ -9,6 +9,7 @@ import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import java.util.UUID
@@ -152,6 +153,72 @@ private val RESET_PASSWORD_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.NoContent)
 }
 
+/**
+ * Signing in with Apple or Google.
+ *
+ * @param provider Which of them.
+ * @param idToken The identity token it gave the app.
+ * @param authorizationCode Apple's authorization code, so its token can be revoked later.
+ * @param username The username for a new account, once the first answer asked for one.
+ * @param timezone The client's IANA timezone id, for a new account; defaults to UTC.
+ */
+@Serializable
+data class SocialSignInRequest(
+    val provider: SignInProvider,
+    val idToken: String,
+    val authorizationCode: String? = null,
+    val username: String? = null,
+    val timezone: String? = null,
+)
+
+/**
+ * POST /api/auth/social
+ *
+ * Sign in with Apple or Google, or make an account with one. See [SocialAuth.signIn].
+ */
+private val SOCIAL_SIGN_IN_ROUTE: suspend RoutingContext.() -> Unit = {
+    val req = call.receive<SocialSignInRequest>()
+    call.respond(
+        SocialAuth.signIn(req.provider, req.idToken, req.authorizationCode, req.username, req.timezone ?: "UTC")
+    )
+}
+
+/** Connecting Apple or Google to the signed-in account. */
+@Serializable
+data class ConnectIdentityRequest(
+    val provider: SignInProvider,
+    val idToken: String,
+    val authorizationCode: String? = null,
+)
+
+/**
+ * POST /api/auth/identities
+ *
+ * Connect an Apple or Google account to the signed-in account, to sign in with from now on.
+ */
+private val CONNECT_IDENTITY_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID =
+        call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val req = call.receive<ConnectIdentityRequest>()
+    SocialAuth.connect(userID, req.provider, req.idToken, req.authorizationCode)
+    call.respond(HttpStatusCode.NoContent)
+}
+
+/**
+ * DELETE /api/auth/identities/{provider}
+ *
+ * Disconnect Apple or Google from the signed-in account, unless it's their only way to sign in.
+ */
+private val DISCONNECT_IDENTITY_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID =
+        call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val provider =
+        call.parameters["provider"]?.let { name -> SignInProvider.entries.find { it.name.equals(name, true) } }
+            ?: Error.notFound("sign-in method")
+    SocialAuth.disconnect(userID, provider)
+    call.respond(HttpStatusCode.NoContent)
+}
+
 fun Route.authRoutes() {
     route("/auth") {
         // POST /api/auth/register
@@ -166,8 +233,19 @@ fun Route.authRoutes() {
         // POST /api/auht/logout
         post("/logout", USER_LOGOUT_ROUTE)
 
+        // POST /api/auth/social
+        post("/social", SOCIAL_SIGN_IN_ROUTE)
+
         // POST /api/auth/display
-        authenticate("jwt") { post("/display", DISPLAY_TOKEN_ROUTE) }
+        authenticate("jwt") {
+            post("/display", DISPLAY_TOKEN_ROUTE)
+
+            // POST /api/auth/identities
+            post("/identities", CONNECT_IDENTITY_ROUTE)
+
+            // DELETE /api/auth/identities/{provider}
+            delete("/identities/{provider}", DISCONNECT_IDENTITY_ROUTE)
+        }
 
         // POST /api/auth/display/access
         post("/display/access", DISPLAY_ACCESS_ROUTE)

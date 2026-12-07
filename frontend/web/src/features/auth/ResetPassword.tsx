@@ -5,8 +5,8 @@ import {
     AuthCard,
     errorMessages,
     FormErrors,
-    inputClass,
-    labelClass
+    labelClass,
+    PasswordInput
 } from "./AuthCard"
 
 /**
@@ -83,26 +83,22 @@ export default function ResetPassword() {
                 <label className={labelClass} htmlFor="password">
                     New password
                 </label>
-                <input
+                <PasswordInput
                     id="password"
-                    type="password"
                     autoComplete="new-password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className={inputClass}
                 />
                 <label className={labelClass} htmlFor="confirm">
                     Confirm new password
                 </label>
-                <input
+                <PasswordInput
                     id="confirm"
-                    type="password"
                     autoComplete="new-password"
                     required
                     value={confirm}
                     onChange={(e) => setConfirm(e.target.value)}
-                    className={inputClass}
                 />
                 <FormErrors errors={errors} />
                 <button

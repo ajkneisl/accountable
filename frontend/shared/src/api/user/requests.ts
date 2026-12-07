@@ -1,6 +1,6 @@
 import { request, type ApiConfig } from "../http"
 import type { User } from "../model/user"
-import type { TokenResponse } from "../auth/requests"
+import type { SignInProvider, TokenResponse } from "../auth/requests"
 import type { HabitColor } from "../habits/requests"
 
 /**
@@ -24,6 +24,24 @@ export interface SelfResponse extends User {
     bio?: string | null
     /** Whether their personal goals show on their profile; absent from older servers. */
     profileGoals?: boolean
+    /** Whether they have a password, or only Apple or Google; absent from older servers. */
+    hasPassword?: boolean
+    /** The Apple and Google accounts that sign in to theirs. */
+    signInMethods?: { provider: SignInProvider; email?: string | null }[]
+}
+
+/**
+ * A fresh identity token from an Apple or Google account connected to the
+ * user's, in place of their password, to confirm a change to the account.
+ */
+export interface IdentityProof {
+    provider: SignInProvider
+    idToken: string
+}
+
+/** The body's `currentPassword`, or `proof` for an account confirmed with Apple or Google. */
+function confirmation(by: string | IdentityProof) {
+    return typeof by === "string" ? { currentPassword: by } : { proof: by }
 }
 
 /** Longest bio the server accepts, in characters. */
@@ -149,50 +167,52 @@ export function getUser(config: ApiConfig, username: string): Promise<User> {
 }
 
 /**
- * PUT /api/user/password — change the authenticated user's password. Every other session is signed
- * out; the returned tokens replace this device's.
+ * PUT /api/user/password — change the authenticated user's password, confirmed
+ * by the current one; or set one, on an account made with Apple or Google,
+ * confirmed by an {@link IdentityProof}. Every other session is signed out; the
+ * returned tokens replace this device's.
  */
 export function changePassword(
     config: ApiConfig,
-    currentPassword: string,
+    current: string | IdentityProof,
     newPassword: string
 ): Promise<TokenResponse> {
     return request(
         config,
         "PUT",
         "/user/password",
-        { currentPassword, newPassword },
+        { ...confirmation(current), newPassword },
         { auth: true }
     )
 }
 
-/** PUT /api/user/email — change the authenticated user's email. */
+/** PUT /api/user/email — change the authenticated user's email, confirmed by their password or an {@link IdentityProof}. */
 export function changeEmail(
     config: ApiConfig,
-    currentPassword: string,
+    current: string | IdentityProof,
     email: string
 ): Promise<void> {
     return request(
         config,
         "PUT",
         "/user/email",
-        { currentPassword, email },
+        { ...confirmation(current), email },
         { auth: true, expectJson: false }
     )
 }
 
-/** DELETE /api/user — permanently delete the authenticated user and all of their data. */
+/**
+ * DELETE /api/user — permanently delete the authenticated user and all of
+ * their data, confirmed by their password or an {@link IdentityProof}.
+ */
 export function deleteAccount(
     config: ApiConfig,
-    currentPassword: string
+    current: string | IdentityProof
 ): Promise<void> {
-    return request(
-        config,
-        "DELETE",
-        "/user",
-        { currentPassword },
-        { auth: true, expectJson: false }
-    )
+    return request(config, "DELETE", "/user", confirmation(current), {
+        auth: true,
+        expectJson: false
+    })
 }
 
 /** PUT /api/user/feed-details — set whether others see the specifics on this user's feed updates. */

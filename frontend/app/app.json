@@ -9,12 +9,13 @@
         "ios": {
             "supportsTablet": true,
             "bundleIdentifier": "app.umn.acc",
-            "buildNumber": "55",
+            "buildNumber": "56",
             "appleTeamId": "CBL6R6SP6A",
             "associatedDomains": ["applinks:beacc.app"],
             "config": {
                 "usesNonExemptEncryption": false
-            }
+            },
+            "usesAppleSignIn": true
         },
         "android": {
             "package": "app.umn.acc",
@@ -46,6 +47,7 @@
             "./plugins/withCompetitionsWidgetPicker",
             "./plugins/withGoalsWidgetPicker",
             "./plugins/withScreenTimeMonitor",
+            "./plugins/withNotificationService",
             "./plugins/withReleaseSigning",
             "expo-router",
             [
@@ -57,6 +59,7 @@
                 }
             ],
             "expo-secure-store",
+            "expo-apple-authentication",
             [
                 "expo-image-picker",
                 {

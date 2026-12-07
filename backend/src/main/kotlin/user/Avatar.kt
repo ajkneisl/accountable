@@ -48,6 +48,13 @@ const val AVATAR_SIZE = 384
 /** Response to an upload: the new version, for the picture's URL. */
 @Serializable data class AvatarResponse(val avatarVersion: Long)
 
+/** The API as the world reaches it, for links that leave the server: `API_URL`, or production's. */
+private val publicApiUrl = (System.getenv("API_URL") ?: "https://beacc.app/api").trimEnd('/')
+
+/** A public URL of [user]'s profile picture, or null if they have none. */
+fun avatarUrl(user: User): String? =
+    user.avatarVersion?.let { "$publicApiUrl/avatars/${user.id}?v=$it" }
+
 /**
  * [bytes] as the stored picture: the middle square of the image, [AVATAR_SIZE] on a side, as a
  * JPEG. Saving it afresh drops everything but the pixels, metadata such as a photo's location

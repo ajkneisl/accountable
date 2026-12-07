@@ -82,6 +82,7 @@ object NotificationWorker {
                 // Sent as they happen; never in `due`.
                 NotificationKind.FEED_LIKES,
                 NotificationKind.FEED_COMMENTS,
+                NotificationKind.FEED_MENTIONS,
                 NotificationKind.WORKOUT_PROGRESS,
                 NotificationKind.STEPS_CLOSE -> emptyList()
             }

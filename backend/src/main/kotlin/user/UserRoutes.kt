@@ -3,6 +3,10 @@ package user
 import api.Cache
 import api.Error
 import auth.Auth
+import auth.IdentityProof
+import auth.SignInMethod
+import auth.SocialAuth
+import auth.hasPassword
 import features.competition.competitionsFor
 import features.competition.shareACompetition
 import features.habits.HabitColor
@@ -34,6 +38,8 @@ import kotlinx.serialization.Serializable
  * @param isAdmin Whether they can moderate on the website.
  * @param bio What they wrote about themselves for their profile, or null if they haven't.
  * @param profileGoals Whether their personal goals show on their profile.
+ * @param hasPassword Whether they have a password, or only Apple or Google to sign in with.
+ * @param signInMethods The Apple and Google accounts that sign in to theirs.
  */
 @Serializable
 data class SelfResponse(
@@ -48,6 +54,8 @@ data class SelfResponse(
     val isAdmin: Boolean = false,
     val bio: String? = null,
     val profileGoals: Boolean = true,
+    val hasPassword: Boolean = true,
+    val signInMethods: List<SignInMethod> = emptyList(),
 )
 
 /** Request body for [PUT /user/timezone]. */
@@ -91,14 +99,33 @@ data class ProfileResponse(
 /** Request body for [PUT /user/profile-goals]. */
 @Serializable data class UpdateProfileGoalsRequest(val enabled: Boolean)
 
-/** Request body for [PUT /user/password]. */
-@Serializable data class ChangePasswordRequest(val currentPassword: String, val newPassword: String)
+/**
+ * Request body for [PUT /user/password]. An account made with Apple or Google, which has no current
+ * password, sends [proof] instead, to set one.
+ */
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String? = null,
+    val newPassword: String,
+    val proof: IdentityProof? = null,
+)
 
 /** Request body for [PUT /user/email]. */
-@Serializable data class ChangeEmailRequest(val currentPassword: String, val email: String)
+@Serializable
+data class ChangeEmailRequest(
+    val currentPassword: String? = null,
+    val email: String,
+    /** In place of [currentPassword]: a fresh identity token from a connected Apple or Google. */
+    val proof: IdentityProof? = null,
+)
 
 /** Request body for [DELETE /user]. */
-@Serializable data class DeleteAccountRequest(val currentPassword: String)
+@Serializable
+data class DeleteAccountRequest(
+    val currentPassword: String? = null,
+    /** In place of [currentPassword]: a fresh identity token from a connected Apple or Google. */
+    val proof: IdentityProof? = null,
+)
 
 /**
  * Response when retrieving another user.
@@ -132,6 +159,8 @@ fun Route.userRoutes() {
                         isAdmin = user.isAdmin,
                         bio = user.bio,
                         profileGoals = user.profileGoals,
+                        hasPassword = user.hasPassword,
+                        signInMethods = SocialAuth.methodsOf(user.id),
                     )
                 )
             }
@@ -152,7 +181,7 @@ fun Route.userRoutes() {
                     principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
                 val req = call.receive<DeleteAccountRequest>()
-                Auth.deleteAccount(userID, req.currentPassword)
+                Auth.deleteAccount(userID, req.currentPassword, req.proof)
                 call.respond(HttpStatusCode.NoContent)
             }
 
@@ -162,7 +191,7 @@ fun Route.userRoutes() {
                     principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
                 val req = call.receive<ChangePasswordRequest>()
-                call.respond(Auth.changePassword(userID, req.currentPassword, req.newPassword))
+                call.respond(Auth.changePassword(userID, req.currentPassword, req.newPassword, req.proof))
             }
 
             put("/email") {
@@ -171,7 +200,7 @@ fun Route.userRoutes() {
                     principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
                 val req = call.receive<ChangeEmailRequest>()
-                Auth.changeEmail(userID, req.currentPassword, req.email)
+                Auth.changeEmail(userID, req.currentPassword, req.email, req.proof)
                 call.respond(HttpStatusCode.NoContent)
             }
 

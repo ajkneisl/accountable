@@ -7,8 +7,15 @@ import { useSetAtom } from "jotai"
 import { ApiError, getSelf, register, useApi } from "@shared/index"
 import { tokenStore, userAtom } from "../auth"
 import { AuthForm, AuthSwitch } from "../features/auth/components"
+import { SocialSignIn } from "../features/auth/SocialSignIn"
 import { homeAfterSignIn } from "../features/competition/pendingJoin"
-import { Button, ErrorList, Input, Label } from "../ui/primitives"
+import {
+    Button,
+    ErrorList,
+    Input,
+    Label,
+    PasswordInput
+} from "../ui/primitives"
 
 export default function Register() {
     const api = useApi()
@@ -47,6 +54,8 @@ export default function Register() {
                 />
             }
         >
+            <SocialSignIn />
+
             <View>
                 <Label>Username</Label>
                 <Input
@@ -76,8 +85,7 @@ export default function Register() {
 
             <View>
                 <Label>Password</Label>
-                <Input
-                    secureTextEntry
+                <PasswordInput
                     autoCapitalize="none"
                     autoComplete="new-password"
                     textContentType="newPassword"

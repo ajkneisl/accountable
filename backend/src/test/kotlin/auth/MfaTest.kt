@@ -1,5 +1,6 @@
 package auth
 
+import auth.UserIdentities
 import configureModule
 import features.moderation.UserReports
 import io.ktor.client.HttpClient
@@ -46,7 +47,7 @@ class MfaTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens, UserReports)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities, UserReports)
             UserReports.deleteAll()
             RefreshTokens.deleteAll()
             Users.deleteAll()

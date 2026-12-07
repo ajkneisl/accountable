@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import auth.UserIdentities
 import api.Error
 import auth.RegisterRequest
 import auth.TokenResponse
@@ -14,6 +15,7 @@ import features.competition.upsertCompetitionGoal
 import features.feed.ChessDetail
 import features.feed.DistanceDetail
 import features.feed.FeedCursor
+import features.feed.FeedCommentMentions
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
@@ -43,6 +45,7 @@ import features.feed.MAX_COMMENT
 import features.feed.addComment
 import features.feed.commentsFor
 import features.feed.deleteComment
+import features.feed.mentionableFor
 import features.moderation.ReportAction
 import features.moderation.ReportReason
 import features.moderation.UserReports
@@ -53,6 +56,7 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import user.ImageKind
 import user.Images
 import user.LocalImageStorage
@@ -89,10 +93,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -142,6 +148,7 @@ class FeedTest {
             SchemaUtils.create(
                 Users,
                 RefreshTokens,
+                UserIdentities,
                 UserIntegrations,
                 Goals,
                 Competitions,
@@ -159,9 +166,11 @@ class FeedTest {
                 FeedPostGoals,
                 FeedLikes,
                 FeedComments,
+                FeedCommentMentions,
                 UserReports,
             )
             UserReports.deleteAll()
+            FeedCommentMentions.deleteAll()
             FeedComments.deleteAll()
             FeedLikes.deleteAll()
             FeedPostGoals.deleteAll()
@@ -993,6 +1002,94 @@ class FeedTest {
         assertNull((byType.getValue(WorkoutType.WALK).detail as WorkoutDetail).proof)
     }
 
+    @Test
+    fun `a recorded workout's owner can add a photo from its card`() = testApplication {
+        application { configureModule() }
+        val client = createClient {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val actor = client.register("actor")
+        val viewer = client.register("viewer")
+        val actorID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(actor) }.body<SelfResponse>().userID)
+        val viewerID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(viewer) }.body<SelfResponse>().userID)
+        val competition = createCompetition(actorID, "Rivals").id
+        joinCompetition(viewerID, competition)
+        upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        Thread.sleep(5)
+
+        val imported =
+            client.post("/api/integrations/apple_fitness/workouts/import") {
+                bearerAuth(actor)
+                contentType(ContentType.Application.Json)
+                setBody(
+                    """{"workouts":[{"externalID":"hk-1","type":"RUN","durationMin":30,""" +
+                        """"calories":300,"happenedAt":${System.currentTimeMillis()}}]}"""
+                )
+            }
+        assertEquals(HttpStatusCode.OK, imported.status)
+        val card = client.feed(viewer).single()
+        val id = card.getValue("id").jsonPrimitive.content
+        fun photoOf(post: JsonObject) = post.getValue("detail").jsonObject["photoID"] ?: JsonNull
+        assertEquals(JsonNull, photoOf(card))
+
+        // Only its owner can.
+        assertEquals(HttpStatusCode.NotFound, client.putPhoto(viewer, id).status)
+
+        val added = client.putPhoto(actor, id)
+        assertEquals(HttpStatusCode.OK, added.status)
+        val photoID =
+            Json.parseToJsonElement(added.bodyAsText()).jsonObject.getValue("photoID").jsonPrimitive.content
+        val shown = client.feed(viewer).single()
+        assertEquals(photoID, photoOf(shown).jsonPrimitive.content)
+        assertEquals(HttpStatusCode.OK, client.get("/api/images/workouts/$photoID").status)
+        // It isn't news.
+        assertEquals(card.getValue("lastActivityAt"), shown.getValue("lastActivityAt"))
+
+        // Replacing it drops the old one.
+        val replaced =
+            Json.parseToJsonElement(client.putPhoto(actor, id).bodyAsText())
+                .jsonObject.getValue("photoID").jsonPrimitive.content
+        assertNotEquals(photoID, replaced)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/images/workouts/$photoID").status)
+
+        // And it can come off again.
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/feed/$id/photo") { bearerAuth(viewer) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/feed/$id/photo") { bearerAuth(actor) }.status)
+        assertEquals(JsonNull, photoOf(client.feed(viewer).single()))
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/images/workouts/$replaced").status)
+
+        // A manual workout keeps the photo it was logged with.
+        val logged = client.logWorkout(actor, """{"type":"WALK","durationMin":20,"calories":100}""", png())
+        assertEquals(HttpStatusCode.Created, logged.status)
+        val manual =
+            client.feed(actor)
+                .single { it.getValue("detail").jsonObject["manual"]?.jsonPrimitive?.content == "true" }
+                .getValue("id").jsonPrimitive.content
+        assertEquals(HttpStatusCode.BadRequest, client.putPhoto(actor, manual).status)
+        assertEquals(HttpStatusCode.BadRequest, client.delete("/api/feed/$manual/photo") { bearerAuth(actor) }.status)
+    }
+
+    private suspend fun HttpClient.putPhoto(token: String, postID: String) =
+        submitFormWithBinaryData(
+            url = "/api/feed/$postID/photo",
+            formData =
+                formData {
+                    append(
+                        "photo",
+                        png(),
+                        Headers.build {
+                            append(HttpHeaders.ContentType, "image/png")
+                            append(HttpHeaders.ContentDisposition, "filename=\"proof.png\"")
+                        },
+                    )
+                },
+        ) {
+            method = HttpMethod.Put
+            bearerAuth(token)
+        }
+
     // --- comments
 
     @Test
@@ -1035,6 +1132,53 @@ class FeedTest {
         deleteComment(actor, postID, outsiders)
         deleteComment(viewer, postID, UUID.fromString(first.comment.id))
         assertEquals(listOf("thanks"), commentsFor(viewer, postID).comments.map { it.text })
+    }
+
+    @Test
+    fun `a comment mentions only people who could see it`() = runBlocking {
+        val (actor, viewer, competition) = pair()
+        val friend = newUser()
+        joinCompetition(friend, competition)
+        // Shares a competition with the actor, but not with the viewer.
+        val outsider = newUser()
+        val elsewhere = createCompetition(actor, "Elsewhere").id
+        joinCompetition(outsider, elsewhere)
+        upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+        val stranger = newUser()
+        Thread.sleep(5)
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        val name = { id: UUID -> user.findUserByID(id)!!.username }
+
+        assertEquals(
+            setOf(actor, friend).map { it.toString() }.toSet(),
+            mentionableFor(viewer, postID).people.map { it.userID }.toSet(),
+        )
+
+        val added =
+            addComment(
+                viewer,
+                postID,
+                "@${name(actor).uppercase()} and @${name(friend)}, not @${name(outsider)} " +
+                    "or @${name(stranger)} or me@${name(friend)}.com or @${name(viewer)}",
+            )
+        assertEquals(setOf(actor, friend), added.mentioned)
+        assertEquals(listOf(actor, friend).map { it.toString() }, added.comment.mentions.map { it.userID })
+        assertEquals(
+            listOf(actor, friend).map { it.toString() },
+            commentsFor(friend, postID).comments.single().mentions.map { it.userID },
+        )
+
+        // The outsider can't be mentioned by the viewer, but the actor can mention them; only
+        // those who can see the outsider see the mention.
+        val reply = addComment(actor, postID, "@${name(outsider)} look")
+        assertEquals(setOf(outsider), reply.mentioned)
+        assertEquals(1, commentsFor(outsider, postID).comments.last().mentions.size)
+        assertTrue(commentsFor(viewer, postID).comments.last().mentions.isEmpty())
+
+        deleteComment(viewer, postID, UUID.fromString(added.comment.id))
+        assertEquals(1L, transaction { FeedCommentMentions.selectAll().count() })
     }
 
     @Test

@@ -168,6 +168,31 @@ export function BackChevronIcon({ color, size = 24 }: IconProps) {
     )
 }
 
+/** Open eye, for "show the password". */
+export function EyeIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path
+                d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"
+                {...stroke(color)}
+            />
+            <Circle cx={12} cy={12} r={3} {...stroke(color)} />
+        </Svg>
+    )
+}
+
+/** Struck-through eye, for "hide the password". */
+export function EyeOffIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path
+                d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M14.1 14.2a3 3 0 0 1-4.3-4.3M6.6 6.7C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.6-.6 5-1.5M3.5 3.5l17 17"
+                {...stroke(color)}
+            />
+        </Svg>
+    )
+}
+
 /** Right chevron for "opens another screen". */
 export function ChevronIcon({ color, size = 24 }: IconProps) {
     return (

@@ -8,18 +8,23 @@ import { router } from "expo-router"
 import { useAtomValue } from "jotai"
 import { userAtom } from "../../../auth"
 import { useAppData } from "../../../features/common/AppData"
-import { OnboardingCard } from "../../../features/dashboard/components/OnboardingCard"
 import { SyncAllButton } from "../../../features/dashboard/components/SyncAllButton"
 import { TodayCard } from "../../../features/dashboard/components/TodayCard"
 import { FeedCard } from "../../../features/feed/FeedCard"
 import { FeedIntroCard } from "../../../features/feed/FeedIntroCard"
 import { useFeed } from "../../../features/feed/useFeed"
 import { useHabits } from "../../../features/habits/HabitsData"
+import {
+    GetStartedCard,
+    TOUR,
+    WalkthroughAutoStart
+} from "../../../features/tour/Walkthrough"
 import { EmptyState } from "../../../ui/EmptyState"
 import { CircleButton } from "../../../ui/CircleButton"
 import { SymbolIcon } from "../../../ui/SymbolIcon"
 import { Screen } from "../../../ui/Screen"
 import { SettingsButton } from "../../../ui/SettingsButton"
+import { SpotlightTarget } from "../../../ui/Spotlight"
 import {
     Button,
     Card,
@@ -43,20 +48,29 @@ function HomeActions() {
     return (
         <View className="flex-row gap-2.5">
             {tracksWorkouts && (
-                <CircleButton label="Log a workout" onPress={openLogWorkout}>
-                    {(glass) => (
-                        // A runner, not a plus: plus means "new item" elsewhere.
-                        <SymbolIcon
-                            name="figure.run"
-                            size={18}
-                            frame={22}
-                            color={glass ? colors.ink : colors.ink2}
-                        />
-                    )}
-                </CircleButton>
+                <SpotlightTarget id={TOUR.workout}>
+                    <CircleButton
+                        label="Log a workout"
+                        onPress={openLogWorkout}
+                    >
+                        {(glass) => (
+                            // A runner, not a plus: plus means "new item" elsewhere.
+                            <SymbolIcon
+                                name="figure.run"
+                                size={18}
+                                frame={22}
+                                color={glass ? colors.ink : colors.ink2}
+                            />
+                        )}
+                    </CircleButton>
+                </SpotlightTarget>
             )}
-            <SyncAllButton />
-            <SettingsButton />
+            <SpotlightTarget id={TOUR.sync}>
+                <SyncAllButton />
+            </SpotlightTarget>
+            <SpotlightTarget id={TOUR.settings}>
+                <SettingsButton />
+            </SpotlightTarget>
         </View>
     )
 }
@@ -138,9 +152,10 @@ export default function Home() {
             }
         >
             <PageTitle>Beacc</PageTitle>
+            <WalkthroughAutoStart fresh={fresh} />
 
             {fresh ? (
-                <OnboardingCard />
+                <GetStartedCard />
             ) : (
                 // Competition goals count as your own, as on the Goals tab.
                 <TodayCard goals={allGoals} streak={data.streak} />

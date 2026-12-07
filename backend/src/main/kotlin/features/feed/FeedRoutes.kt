@@ -1,5 +1,6 @@
 package features.feed
 
+import api.Cache
 import api.Error
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
@@ -16,15 +17,26 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.http.HttpStatusCode
 import io.ktor.util.logging.KtorSimpleLogger
+import integrations.PhotoChange
+import integrations.setImportedWorkoutPhoto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import java.util.UUID
 import notifications.PushSender
 import notifications.NotificationKind
 import notifications.Push
+import notifications.PushPerson
 import notifications.devicesFor
 import notifications.optOutsFor
 import notifications.sendNow
+import user.avatarUrl
+import user.ImageKind
+import user.Images
 import user.findUserByID
+import user.photoJpeg
+import user.receiveUpload
 
 private val log = KtorSimpleLogger("FeedRoutes")
 
@@ -79,6 +91,53 @@ private val COMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.Created, added.comment)
 }
 
+/** GET /api/feed/{id}/mentionable — who the viewer may @ in a comment on the card. */
+private val MENTIONABLE_ROUTE: suspend RoutingContext.() -> Unit = {
+    call.respond(mentionableFor(call.userID(), call.postID()))
+}
+
+/** The photo now on a workout's card. */
+@Serializable data class PostPhotoResponse(val photoID: String)
+
+private const val MANUAL_PHOTO = "A workout you logged yourself keeps the photo it was logged with."
+
+/**
+ * PUT /api/feed/{id}/photo — put a photo (multipart, as `photo`) on your own card for a workout Apple
+ * Health or Health Connect recorded, or replace the one it has. It's optional there, and adding one
+ * isn't news, so the card doesn't rise. Responds with the photo's ID.
+ */
+private val PHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val workoutID = workoutOfPost(userID, call.postID()) ?: throw Error("That post does not exist.", 404)
+    val photo = call.receiveUpload().file ?: Error.text("add a photo")
+    val jpeg = withContext(Dispatchers.IO) { photoJpeg(photo) }
+    val photoID = UUID.randomUUID()
+    withContext(Dispatchers.IO) { Images.storage.put(ImageKind.WORKOUT, photoID, jpeg) }
+    val change = setImportedWorkoutPhoto(userID, workoutID, photoID)
+    if (change != PhotoChange.CHANGED) {
+        withContext(Dispatchers.IO) { runCatching { Images.storage.delete(ImageKind.WORKOUT, photoID) } }
+        if (change == PhotoChange.MANUAL) Error.text(MANUAL_PHOTO)
+        throw Error("That post does not exist.", 404)
+    }
+    Cache.invalidateUser(userID)
+    publishFeed(userID)
+    call.respond(PostPhotoResponse(photoID.toString()))
+}
+
+/** DELETE /api/feed/{id}/photo — take the photo off your own card for a recorded workout. */
+private val UNPHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val workoutID = workoutOfPost(userID, call.postID()) ?: throw Error("That post does not exist.", 404)
+    when (setImportedWorkoutPhoto(userID, workoutID, null)) {
+        PhotoChange.CHANGED -> Unit
+        PhotoChange.MANUAL -> Error.text(MANUAL_PHOTO)
+        PhotoChange.MISSING -> throw Error("That post does not exist.", 404)
+    }
+    Cache.invalidateUser(userID)
+    publishFeed(userID)
+    call.respond(HttpStatusCode.NoContent)
+}
+
 /** DELETE /api/feed/{id}/comments/{commentID} — delete your comment, or one on your card. */
 private val UNCOMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
     deleteComment(call.userID(), call.postID(), call.commentID())
@@ -89,8 +148,9 @@ private val UNCOMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
 private const val QUOTED_COMMENT = 120
 
 /**
- * Tell the card's owner about a new comment, and everyone who commented on it before, unless
- * they've opted out. A failed push doesn't fail the comment.
+ * Tell everyone it mentions about a new comment, then the card's owner and everyone who commented
+ * on it before, unless they've opted out. Someone mentioned hears only of the mention. A failed push
+ * doesn't fail the comment.
  */
 private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) {
     val author = added.comment.author.username
@@ -99,7 +159,20 @@ private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) 
     val owner = added.postActor
     call.application.launch {
         val ownerName = findUserByID(owner)?.username
-        (setOf(owner) + added.earlierAuthors - authorID).forEach { recipient ->
+        val from = findUserByID(authorID)?.let { PushPerson(it.id.toString(), avatarUrl(it)) }
+        (added.mentioned - authorID).forEach { recipient ->
+            sendNow(recipient, NotificationKind.FEED_MENTIONS) {
+                Push(
+                    title =
+                        if (recipient == owner) "$author mentioned you on your update"
+                        else "$author mentioned you in a comment",
+                    body = body,
+                    thread = "feed-comments",
+                    from = from,
+                )
+            }
+        }
+        (setOf(owner) + added.earlierAuthors - authorID - added.mentioned).forEach { recipient ->
             sendNow(recipient, NotificationKind.FEED_COMMENTS) {
                 Push(
                     title =
@@ -109,6 +182,7 @@ private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) 
                     body = body,
                     // No path, as with likes: older versions don't have the comments screen.
                     thread = "feed-comments",
+                    from = from,
                 )
             }
         }
@@ -119,15 +193,16 @@ private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) 
 private suspend fun notifyLiked(likerID: UUID, like: LikeResult) {
     runCatching {
             if (NotificationKind.FEED_LIKES in optOutsFor(like.actorID)) return
-            val liker = findUserByID(likerID)?.username ?: return
+            val liker = findUserByID(likerID) ?: return
             PushSender.send(
                 devicesFor(like.actorID),
                 Push(
-                    title = "$liker liked your update",
+                    title = "${liker.username} liked your update",
                     body = like.detail.summary().replaceFirstChar { it.uppercase() },
                     // No path, so a tap just opens the app. Home was renamed in 1.2.0, so
                     // naming it would strand older versions on the router's error page.
                     thread = "feed-likes",
+                    from = PushPerson(liker.id.toString(), avatarUrl(liker)),
                 ),
             )
         }
@@ -153,7 +228,10 @@ fun Route.feedRoutes() {
             delete("/{id}/like", UNLIKE_ROUTE)
             get("/{id}/comments", COMMENTS_ROUTE)
             post("/{id}/comments", COMMENT_ROUTE)
+            get("/{id}/mentionable", MENTIONABLE_ROUTE)
             delete("/{id}/comments/{commentID}", UNCOMMENT_ROUTE)
+            put("/{id}/photo", PHOTO_ROUTE)
+            delete("/{id}/photo", UNPHOTO_ROUTE)
         }
     }
 }

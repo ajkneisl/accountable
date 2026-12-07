@@ -40,8 +40,21 @@ private const val EXPIRY_MS = 3L * 60 * 60 * 1000
  * @param body The message.
  * @param path App route opened when it's tapped, e.g. `/competition/<id>`.
  * @param thread Groups notifications of the same kind (and competition) in Notification Center.
+ * @param from The person it's about, whose picture the phone shows in place of the app icon.
  */
-data class Push(val title: String, val body: String, val path: String? = null, val thread: String? = null)
+data class Push(
+    val title: String,
+    val body: String,
+    val path: String? = null,
+    val thread: String? = null,
+    val from: PushPerson? = null,
+)
+
+/**
+ * Someone a push is about. [avatarUrl] is a public URL of their profile picture; without one the
+ * push shows the app icon as usual.
+ */
+data class PushPerson(val id: String, val avatarUrl: String?)
 
 /** What APNs made of one send. */
 private enum class Outcome {
@@ -87,7 +100,7 @@ object Apns {
      */
     suspend fun send(devices: List<PushDevice>, push: Push) {
         val config = config ?: return
-        val payload = payload(push)
+        val payload = apnsPayload(push)
         for (device in devices) {
             when (send(config, device.token, device.sandbox, payload)) {
                 Outcome.GONE -> deleteDevice(device.token)
@@ -152,21 +165,6 @@ object Apns {
         return token
     }
 
-    private fun payload(push: Push): String =
-        buildJsonObject {
-                putJsonObject("aps") {
-                    putJsonObject("alert") {
-                        put("title", push.title)
-                        put("body", push.body)
-                    }
-                    put("sound", "default")
-                    push.thread?.let { put("thread-id", it) }
-                }
-                // expo-notifications hands the app a remote push's `body` as its data.
-                push.path?.let { path -> putJsonObject("body") { put("path", path) } }
-            }
-            .toString()
-
     private fun reasonOf(body: String): String? =
         runCatching { Json.parseToJsonElement(body).jsonObject["reason"]?.jsonPrimitive?.content }
             .getOrNull()
@@ -202,3 +200,31 @@ object Apns {
         return KeyFactory.getInstance("EC").generatePrivate(spec) as ECPrivateKey
     }
 }
+
+/**
+ * The APNs payload for [push]. With a picture of who it's from, `mutable-content` hands it to the
+ * app's notification service extension first, which fetches the picture from `sender` and shows it
+ * in place of the app icon (see the app's targets/NotificationService).
+ */
+internal fun apnsPayload(push: Push): String =
+    buildJsonObject {
+            val from = push.from?.takeIf { it.avatarUrl != null }
+            putJsonObject("aps") {
+                putJsonObject("alert") {
+                    put("title", push.title)
+                    put("body", push.body)
+                }
+                put("sound", "default")
+                push.thread?.let { put("thread-id", it) }
+                if (from != null) put("mutable-content", 1)
+            }
+            if (from != null) {
+                putJsonObject("sender") {
+                    put("id", from.id)
+                    put("avatar", from.avatarUrl)
+                }
+            }
+            // expo-notifications hands the app a remote push's `body` as its data.
+            push.path?.let { path -> putJsonObject("body") { put("path", path) } }
+        }
+        .toString()

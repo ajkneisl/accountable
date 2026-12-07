@@ -1,7 +1,8 @@
 // An update's comments, opened from its comment button or the comments under
 // it: the card, every comment on it oldest first, and a box at the bottom to
-// write one. Holding a comment offers to delete it (your own, or any on your
-// card) or report it. The feeds behind are told what changed, so the card
+// write one. Typing @ offers the people who'd see the comment to mention.
+// Holding a comment offers to delete it (your own, or any on your card) or
+// report it. The feeds behind are told what changed, so the card
 // shows the same count there.
 //
 // The server only shows a card, and a comment, to the people who could see it
@@ -27,8 +28,10 @@ import {
     type FeedComment,
     type FeedPost,
     getComments,
+    getMentionable,
     likeFeedPost,
     MAX_COMMENT,
+    type MentionableResponse,
     unlikeFeedPost,
     useApi
 } from "@shared/index"
@@ -39,6 +42,13 @@ import {
     showCommentMenu
 } from "../../../features/feed/comments"
 import { FeedCard } from "../../../features/feed/FeedCard"
+import {
+    CommentText,
+    insertMention,
+    MentionSuggestions,
+    mentionAt,
+    suggestionsFor
+} from "../../../features/feed/mentions"
 import { openProfile } from "../../../features/profile/open"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
@@ -113,7 +123,7 @@ function CommentRow({
                     {ago(comment.createdAt)}
                 </Text>
                 <Text className="text-[15px] leading-[21px] text-ink">
-                    {comment.text}
+                    <CommentText comment={comment} />
                 </Text>
             </View>
         </Pressable>
@@ -139,6 +149,13 @@ export default function PostScreen() {
     const [sending, setSending] = useState(false)
     const [sendError, setSendError] = useState<string | null>(null)
     const [keyboardUp, setKeyboardUp] = useState(false)
+    const [people, setPeople] = useState<MentionableResponse["people"]>([])
+    const [selection, setSelection] = useState({ start: 0, end: 0 })
+    // Where the cursor goes after picking someone, for the one render that
+    // puts it there.
+    const [placeCursor, setPlaceCursor] = useState<
+        { start: number; end: number } | undefined
+    >()
 
     // With the keyboard up the input bar sits on it, so the home indicator's
     // or navigation bar's space below it goes.
@@ -174,6 +191,35 @@ export default function PostScreen() {
     useEffect(() => {
         void load()
     }, [load])
+
+    // Who could be mentioned. Without them, an @ is just typed as text.
+    useEffect(() => {
+        if (!id) return
+        let live = true
+        getMentionable(api, id)
+            .then((res) => live && setPeople(res.people))
+            .catch(() => {})
+        return () => {
+            live = false
+        }
+    }, [api, id])
+
+    const mention =
+        selection.start === selection.end
+            ? mentionAt(draft, selection.start)
+            : null
+    const suggestions = mention
+        ? suggestionsFor(people, mention.query).slice(0, 8)
+        : []
+
+    function pickMention(username: string) {
+        if (!mention) return
+        const next = insertMention(draft, mention, username)
+        const cursor = { start: next.cursor, end: next.cursor }
+        setDraft(next.text.slice(0, MAX_COMMENT))
+        setSelection(cursor)
+        setPlaceCursor(cursor)
+    }
 
     // Opened from the comment button: straight to writing one.
     useEffect(() => {
@@ -308,11 +354,20 @@ export default function PostScreen() {
                         {sendError !== null && (
                             <ErrorList errors={[sendError]} />
                         )}
+                        <MentionSuggestions
+                            people={suggestions}
+                            onPick={(p) => pickMention(p.username)}
+                        />
                         <View className="flex-row items-end gap-2.5">
                             <TextInput
                                 ref={input}
                                 value={draft}
                                 onChangeText={setDraft}
+                                selection={placeCursor}
+                                onSelectionChange={(e) => {
+                                    setSelection(e.nativeEvent.selection)
+                                    setPlaceCursor(undefined)
+                                }}
                                 placeholder="Add a comment"
                                 placeholderTextColor={colors.ink3}
                                 multiline

@@ -4,7 +4,7 @@
 // The web build gets .btn / .card / .chip / .eyebrow from a stylesheet; React
 // Native has no cascade, so each one is a component here.
 
-import { type ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 import {
     ActivityIndicator,
     Platform,
@@ -17,6 +17,7 @@ import {
 } from "react-native"
 import Svg, { Circle, Line, Path, Polyline } from "react-native-svg"
 import { onFill, type Palette, type Tone, useColors } from "../theme"
+import { EyeIcon, EyeOffIcon } from "./icons"
 
 export type { Tone }
 /** Retained under the web's name so ported components read the same. */
@@ -320,6 +321,37 @@ export function Input({
             className={`rounded-[14px] border border-line bg-bg-card text-ink ${className}`}
             {...rest}
         />
+    )
+}
+
+/** An Input for passwords, with an eye button that reveals what's typed. */
+export function PasswordInput({
+    style,
+    ...rest
+}: Omit<TextInputProps, "secureTextEntry"> & { className?: string }) {
+    const colors = useColors()
+    const [visible, setVisible] = useState(false)
+    return (
+        <View className="justify-center">
+            <Input
+                {...rest}
+                secureTextEntry={!visible}
+                style={[{ paddingRight: 52 }, style]}
+            />
+            <Pressable
+                onPress={() => setVisible((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={visible ? "Hide password" : "Show password"}
+                hitSlop={6}
+                className="absolute right-1 h-11 w-11 items-center justify-center"
+            >
+                {visible ? (
+                    <EyeOffIcon color={colors.ink3} size={21} />
+                ) : (
+                    <EyeIcon color={colors.ink3} size={21} />
+                )}
+            </Pressable>
+        </View>
     )
 }
 

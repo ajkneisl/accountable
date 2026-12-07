@@ -10,15 +10,18 @@ import integrations.AppleFitnessWorkouts
 import integrations.AppleHealthImports
 import integrations.api.IntegrationTables
 import integrations.api.UserIntegrations
+import features.feed.FeedCommentMentions
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
 import features.feed.FeedPosts
+import features.feedback.Feedback
 import features.moderation.UserReports
 import notifications.NotificationOptOuts
 import notifications.NotificationSends
 import notifications.PushDevices
 import auth.PasswordResets
+import auth.UserIdentities
 import user.RefreshTokens
 import user.Users
 import com.zaxxer.hikari.HikariConfig
@@ -72,6 +75,7 @@ fun initDb() {
             Users,
             RefreshTokens,
             PasswordResets,
+            UserIdentities,
             UserIntegrations,
             Goals,
             Habits,
@@ -89,7 +93,9 @@ fun initDb() {
             FeedPostGoals,
             FeedLikes,
             FeedComments,
+            FeedCommentMentions,
             UserReports,
+            Feedback,
         )
         // create() skips tables that already exist, so columns added later need adding by hand.
         exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS color VARCHAR(16)")

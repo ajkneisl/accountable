@@ -1,5 +1,6 @@
 package com.accountable.auth
 
+import auth.UserIdentities
 import auth.DisplayAccessRequest
 import auth.DisplayAccessResponse
 import auth.DisplayTokenResponse
@@ -52,7 +53,7 @@ class AuthRoutesTest {
         )
 
         transaction {
-            SchemaUtils.create(Users, RefreshTokens)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities)
             RefreshTokens.deleteAll()
             Users.deleteAll()
         }

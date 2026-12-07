@@ -4,7 +4,7 @@ import { ContactLink, LegalPage } from "./LegalPage"
 /** Privacy policy, served at /privacy. */
 export default function Privacy() {
     return (
-        <LegalPage title="Privacy Policy" updated="December 3, 2026">
+        <LegalPage title="Privacy Policy" updated="December 7, 2026">
             <p>
                 Beacc tracks your goals from the apps you already use and lets
                 you compete with friends. This policy explains what we collect
@@ -18,6 +18,14 @@ export default function Privacy() {
                 <strong>Your account.</strong> Your username, email address, a
                 one-way hash of your password (we never store the password
                 itself), your timezone, and the color you pick for competitions.
+            </p>
+            <p>
+                <strong>Sign in with Apple or Google.</strong> If you use one,
+                it shares your email address (with Apple, possibly a private
+                relay address) and an ID for your account there, which is all we
+                keep from it. We use them only to sign you in. Disconnecting it
+                in Settings, or deleting your account, removes them, and with
+                Apple also revokes Beacc's access in your Apple ID settings.
             </p>
             <p>
                 <strong>Health and fitness data.</strong> If you connect Apple
@@ -68,9 +76,11 @@ export default function Privacy() {
             <p>
                 <strong>Workout photos.</strong> A workout you log yourself
                 needs a photo as proof, taken with your camera or chosen from
-                your photos. We store a resized copy without its metadata (such
-                as where it was taken) until you delete the workout. The app
-                only uses your camera or photos when you choose to.
+                your photos. You can also add one, if you like, to a workout
+                from Apple Health or Health Connect. We store a resized copy
+                without its metadata (such as where it was taken) until you
+                remove the photo or delete the workout. The app only uses your
+                camera or photos when you choose to.
             </p>
             <p>
                 <strong>Comments.</strong> The comments you write on updates,
@@ -87,6 +97,12 @@ export default function Privacy() {
                 which kinds you've turned off.
             </p>
             <p>
+                <strong>Feedback.</strong> If you send feedback from the app, we
+                keep your message, whether it's about a bug, an idea or
+                something else, and the app version and platform (iPhone or
+                Android) it was sent from.
+            </p>
+            <p>
                 We don't use third-party analytics, advertising, or tracking
                 tools, and the website doesn't use tracking cookies. It keeps
                 your sign-in on your own device so you stay signed in.
@@ -100,6 +116,7 @@ export default function Privacy() {
                 </li>
                 <li>To show your updates in the feed, and who liked them.</li>
                 <li>To send the notifications you've allowed.</li>
+                <li>To read and reply to the feedback you send.</li>
                 <li>To keep your account secure and the service running.</li>
             </ul>
             <p>
@@ -138,12 +155,11 @@ export default function Privacy() {
                 problems you solved, your Chess.com games, a workout's type,
                 length, calories and whether you logged it yourself, or your
                 total steps, distance, sleep or screen time when you meet a
-                goal. A workout's update also shows its proof: the photo of one
-                you logged yourself, or the heart rate, distance, device and app
-                recorded with one from Apple Health or Health Connect. To show
-                them only totals, turn off "Show details in the feed" in
-                Settings; the proof still shows, since it's how they know a
-                workout happened.
+                goal. A workout's update also shows its proof: its photo, if it
+                has one, and the heart rate, distance, device and app recorded
+                with one from Apple Health or Health Connect. To show them only
+                totals, turn off "Show details in the feed" in Settings; the
+                proof still shows, since it's how they know a workout happened.
             </p>
             <p>
                 <strong>Likes and comments.</strong> Anyone who can see an
@@ -156,6 +172,11 @@ export default function Privacy() {
                 picture, username, bio, comment or workout photo, we keep the
                 report, a copy of what was reported and who sent it, so we can
                 review it. The person you report isn't told who reported them.
+            </p>
+            <p>
+                <strong>Feedback.</strong> Only the Beacc team sees the feedback
+                you send. It's emailed to us with your username and email
+                address, so we can write back.
             </p>
             <p>
                 <strong>Service providers.</strong> We host Beacc on Amazon Web
@@ -174,10 +195,12 @@ export default function Privacy() {
             <p>
                 We keep your data for as long as you have an account. When you
                 delete your account, your profile, goals, habits, health and
-                activity data, devices, competition memberships and any
-                competitions you own are permanently deleted from our database.
-                Copies may remain in encrypted backups for a limited time until
-                they expire.
+                activity data, devices, competition memberships, feedback and
+                any competitions you own are permanently deleted from our
+                database. Copies may remain in encrypted backups for a limited
+                time until they expire. Emails we received about your feedback
+                stay in our inbox; email <ContactLink /> and we'll delete them
+                too.
             </p>
 
             <h2>Your choices</h2>
@@ -187,7 +210,8 @@ export default function Privacy() {
                     app's Settings. This permanently removes your data.
                 </li>
                 <li>
-                    <strong>Change your email or password</strong> in Settings.
+                    <strong>Change your email or password</strong>, and connect
+                    or disconnect Apple and Google sign-in, in Settings.
                 </li>
                 <li>
                     <strong>Revoke health access</strong> in the Health app on

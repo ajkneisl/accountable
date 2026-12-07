@@ -29,7 +29,13 @@ import {
 } from "../dashboard/types"
 import { workoutLabel } from "../integration/components/WorkoutCard"
 import { openComments } from "./comments"
-import { ProofFacts, ProofPhoto } from "./WorkoutProof"
+import { CommentText } from "./mentions"
+import {
+    AddProofPhoto,
+    ProofFacts,
+    ProofPhoto,
+    useCardPhoto
+} from "./WorkoutProof"
 
 const DATE_FMT = new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -204,6 +210,10 @@ export function FeedCard({
     const distanceUnit = goalUnit ?? deviceDistanceUnit()
     const { title, lines } = describe(post.detail, distanceUnit)
     const workout = post.detail.type === "apple_fitness" ? post.detail : null
+    // On your own recorded workout, the photo's optional and yours to change.
+    const editable = mine && workout != null && !workout.manual
+    const photo = useCardPhoto(post.id, workout?.photoID ?? null)
+    const photoID = editable ? photo.photoID : (workout?.photoID ?? null)
     const comments = post.comments ?? []
     const commentCount = post.commentCount ?? comments.length
     const goals = sortGoals(post.goals).filter((g) => hasResult(post, g))
@@ -308,13 +318,19 @@ export function FeedCard({
                 ))}
             </View>
 
-            {workout?.photoID && (
+            {photoID ? (
                 <ProofPhoto
                     postID={post.id}
-                    photoID={workout.photoID}
+                    photoID={photoID}
                     username={post.actor.username}
                     mine={mine}
+                    onEdit={editable ? photo.openMenu : undefined}
+                    busy={editable && photo.busy}
                 />
+            ) : (
+                editable && (
+                    <AddProofPhoto busy={photo.busy} onPress={photo.openMenu} />
+                )
             )}
             {workout?.proof && (
                 <ProofFacts proof={workout.proof} distanceUnit={distanceUnit} />
@@ -402,7 +418,7 @@ export function FeedCard({
                             <Text className="font-semibold">
                                 {c.author.username}
                             </Text>{" "}
-                            {c.text}
+                            <CommentText comment={c} />
                         </Text>
                     ))}
                 </Pressable>

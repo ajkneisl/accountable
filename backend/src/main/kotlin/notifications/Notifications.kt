@@ -44,6 +44,9 @@ enum class NotificationKind {
 
     /** As it happens: someone commented on the user's card, or on one they commented on. */
     FEED_COMMENTS,
+
+    /** As it happens: someone mentioned the user in a comment. */
+    FEED_MENTIONS,
 }
 
 /** Which push service a device's token belongs to. */

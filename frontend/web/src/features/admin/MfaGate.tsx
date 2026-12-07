@@ -19,7 +19,8 @@ import {
     FormErrors,
     errorMessages,
     inputClass,
-    labelClass
+    labelClass,
+    PasswordInput
 } from "../auth/AuthCard"
 
 type Step =
@@ -177,15 +178,13 @@ function PasswordStep({ onSetup }: { onSetup: (setup: MfaSetup) => void }) {
                 <label className={labelClass} htmlFor="mfa-password">
                     Password
                 </label>
-                <input
+                <PasswordInput
                     id="mfa-password"
-                    type="password"
                     autoComplete="current-password"
                     autoFocus
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className={inputClass}
                 />
                 <FormErrors errors={errors} />
                 <button

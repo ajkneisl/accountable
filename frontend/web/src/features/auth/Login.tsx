@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import { ApiError, getSelf, login, syncTimezone, useApi } from "@shared/index"
 import { tokenStore, userAtom } from "../../auth"
 import { LogoLink } from "../common/primitives"
+import { PasswordInput } from "./AuthCard"
 
 const labelClass = "block text-xs font-medium text-ink-2 mb-1.5"
 const inputClass =
@@ -106,14 +107,13 @@ export default function Login() {
                         <label className={labelClass} htmlFor="password">
                             Password
                         </label>
-                        <input
+                        <PasswordInput
                             id="password"
-                            type="password"
                             autoComplete="current-password"
                             required
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            className={`${inputClass} !mb-1.5`}
+                            className="mb-1.5"
                         />
                         <Link
                             to="/forgot-password"

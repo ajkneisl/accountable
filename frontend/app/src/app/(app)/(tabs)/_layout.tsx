@@ -28,21 +28,36 @@ import {
     type TabBarItem,
     tabBarBottom
 } from "../../../ui/TabBar"
+import { TOUR } from "../../../features/tour/Walkthrough"
 
 const TABS: (TabBarItem & { name: string; href: Href })[] = [
-    { name: "home", href: "/home", label: "Home", sf: "house.fill" },
-    { name: "goals", href: "/goals", label: "Goals", sf: "target" },
+    {
+        name: "home",
+        href: "/home",
+        label: "Home",
+        sf: "house.fill",
+        tourID: TOUR.homeTab
+    },
+    {
+        name: "goals",
+        href: "/goals",
+        label: "Goals",
+        sf: "target",
+        tourID: TOUR.goalsTab
+    },
     {
         name: "habits",
         href: "/habits",
         label: "Habits",
-        sf: "square.grid.2x2.fill"
+        sf: "square.grid.2x2.fill",
+        tourID: TOUR.habitsTab
     },
     {
         name: "competitions",
         href: "/competitions",
         label: "Competitions",
-        sf: "trophy.fill"
+        sf: "trophy.fill",
+        tourID: TOUR.competitionsTab
     }
 ]
 

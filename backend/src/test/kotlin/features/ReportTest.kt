@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import auth.UserIdentities
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
@@ -66,6 +67,7 @@ class ReportTest {
             SchemaUtils.create(
                 Users,
                 RefreshTokens,
+                UserIdentities,
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,

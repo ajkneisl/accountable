@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import auth.UserIdentities
 import auth.JwtConfig
 import auth.Totp
 import auth.RegisterRequest
@@ -62,6 +63,7 @@ import user.Users
 import user.findUserByID
 import user.setAvatarVersion
 import user.Activity
+import features.feed.FeedCommentMentions
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPosts
@@ -91,6 +93,7 @@ class AdminTest {
             SchemaUtils.create(
                 Users,
                 RefreshTokens,
+                UserIdentities,
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
@@ -101,11 +104,13 @@ class AdminTest {
                 FeedPosts,
                 FeedLikes,
                 FeedComments,
+                FeedCommentMentions,
                 UserIntegrations,
                 PushDevices,
             )
             PushDevices.deleteAll()
             UserIntegrations.deleteAll()
+            FeedCommentMentions.deleteAll()
             FeedComments.deleteAll()
             FeedLikes.deleteAll()
             FeedPosts.deleteAll()

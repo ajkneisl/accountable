@@ -18,7 +18,10 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import features.feedback.archiveFeedback
+import features.feedback.listFeedback
 import java.util.UUID
 import user.findUserByID
 
@@ -79,6 +82,24 @@ fun Route.adminRoutes() {
                 val admin = call.requireAdmin()
                 val req = call.receive<ResolveReportRequest>()
                 resolveReport(call.uuidParam("id", "report"), admin, req.action)
+                call.respond(HttpStatusCode.NoContent)
+            }
+
+            // GET /api/admin/feedback?archived=true|false (default false)
+            get("/feedback") {
+                call.requireAdmin()
+                call.respond(listFeedback(call.request.queryParameters["archived"] == "true"))
+            }
+
+            // PUT /api/admin/feedback/{id}/archive: file it away. DELETE brings it back.
+            put("/feedback/{id}/archive") {
+                val admin = call.requireAdmin()
+                archiveFeedback(call.uuidParam("id", "feedback"), admin, archived = true)
+                call.respond(HttpStatusCode.NoContent)
+            }
+            delete("/feedback/{id}/archive") {
+                val admin = call.requireAdmin()
+                archiveFeedback(call.uuidParam("id", "feedback"), admin, archived = false)
                 call.respond(HttpStatusCode.NoContent)
             }
 

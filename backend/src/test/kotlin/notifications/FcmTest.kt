@@ -9,6 +9,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import notifications.FcmOutcome
 import notifications.Push
+import notifications.PushPerson
+import notifications.apnsPayload
 import notifications.PushPlatform
 import notifications.fcmOutcome
 import notifications.fcmPayload
@@ -44,6 +46,45 @@ class FcmTest {
         val androidNotification = android.getValue("notification").jsonObject
         assertEquals("default", androidNotification.getValue("channel_id").jsonPrimitive.content)
         assertEquals("t1", androidNotification.getValue("tag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a push from someone with a picture carries it on both platforms`() {
+        val push = Push("T", "B", from = PushPerson("u1", "https://x.test/api/avatars/u1?v=2"))
+        val android =
+            Json.parseToJsonElement(fcmPayload(fcmToken, push))
+                .jsonObject
+                .getValue("message")
+                .jsonObject
+                .getValue("android")
+                .jsonObject
+                .getValue("notification")
+                .jsonObject
+        assertEquals("https://x.test/api/avatars/u1?v=2", android.getValue("image").jsonPrimitive.content)
+
+        val apns = Json.parseToJsonElement(apnsPayload(push)).jsonObject
+        assertEquals(1, apns.getValue("aps").jsonObject.getValue("mutable-content").jsonPrimitive.content.toInt())
+        val sender = apns.getValue("sender").jsonObject
+        assertEquals("u1", sender.getValue("id").jsonPrimitive.content)
+        assertEquals("https://x.test/api/avatars/u1?v=2", sender.getValue("avatar").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a push from someone without a picture is a plain one`() {
+        val push = Push("T", "B", from = PushPerson("u1", null))
+        val apns = Json.parseToJsonElement(apnsPayload(push)).jsonObject
+        assertFalse("sender" in apns)
+        assertFalse("mutable-content" in apns.getValue("aps").jsonObject)
+        val android =
+            Json.parseToJsonElement(fcmPayload(fcmToken, push))
+                .jsonObject
+                .getValue("message")
+                .jsonObject
+                .getValue("android")
+                .jsonObject
+                .getValue("notification")
+                .jsonObject
+        assertFalse("image" in android)
     }
 
     @Test

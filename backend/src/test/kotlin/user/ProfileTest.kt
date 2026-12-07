@@ -1,5 +1,6 @@
 package com.accountable.user
 
+import auth.UserIdentities
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
@@ -65,6 +66,7 @@ class ProfileTest {
             SchemaUtils.create(
                 Users,
                 RefreshTokens,
+                UserIdentities,
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,

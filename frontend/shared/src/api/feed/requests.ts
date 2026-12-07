@@ -2,6 +2,7 @@ import type { GoalPeriod } from "../goals/requests"
 import type { HabitColor } from "../habits/requests"
 import { request, type ApiConfig } from "../http"
 import type { WorkoutProof, WorkoutType } from "../integrations/requests"
+import type { UploadFile } from "../user/requests"
 
 /** What a feed card says. `type` is the card's source. */
 export type FeedDetail =
@@ -35,8 +36,9 @@ export type FeedDetail =
           /** Logged by hand rather than imported from Apple Health. Always present. */
           manual: boolean
           /**
-           * A manual workout's proof photo, for {@link workoutPhotoUrl}. Shown
-           * even with details off.
+           * Its photo, for {@link workoutPhotoUrl}: a manual workout's proof, or
+           * one its owner added to a recorded workout ({@link setFeedPostPhoto}).
+           * Shown even with details off.
            */
           photoID?: string | null
           /** What a recorded workout carries as proof. Shown even with details off. */
@@ -98,7 +100,15 @@ export interface FeedComment {
     createdAt: number
     /** Whether they may delete it: it's theirs, or it's on their card. */
     canDelete: boolean
+    /**
+     * Who its `@username`s name, of those the user can see; absent from older
+     * servers. Any other `@` in the text is just text.
+     */
+    mentions?: FeedPost["actor"][]
 }
+
+/** Most people one comment can mention; any more stay plain text. */
+export const MAX_MENTIONS = 10
 
 /** One card, as the requesting user is allowed to see it. */
 export interface FeedPost {
@@ -160,6 +170,33 @@ export function likeFeedPost(
     return request(config, "PUT", `/feed/${id}/like`, undefined, { auth: true })
 }
 
+/**
+ * PUT /api/feed/{id}/photo — put a photo on your own card for a workout Apple
+ * Health or Health Connect recorded, or replace the one it has: a Blob on the
+ * web, an {@link UploadFile} in the app. It's optional there; a manual workout
+ * keeps the photo it was logged with. Resolves to the new photo's ID.
+ */
+export function setFeedPostPhoto(
+    config: ApiConfig,
+    id: string,
+    photo: Blob | UploadFile
+): Promise<{ photoID: string }> {
+    const form = new FormData()
+    form.append("photo", photo as Blob)
+    return request(config, "PUT", `/feed/${id}/photo`, form, { auth: true })
+}
+
+/** DELETE /api/feed/{id}/photo — take the photo off your own recorded workout's card. */
+export function removeFeedPostPhoto(
+    config: ApiConfig,
+    id: string
+): Promise<void> {
+    return request(config, "DELETE", `/feed/${id}/photo`, undefined, {
+        auth: true,
+        expectJson: false
+    })
+}
+
 /** DELETE /api/feed/{id}/like — take back a heart. Idempotent. */
 export function unlikeFeedPost(
     config: ApiConfig,
@@ -185,6 +222,25 @@ export function getComments(
         config,
         "GET",
         `/feed/${encodeURIComponent(postID)}/comments`,
+        undefined,
+        { auth: true }
+    )
+}
+
+/** Everyone the user may mention in a comment on a card, by username. */
+export interface MentionableResponse {
+    people: FeedPost["actor"][]
+}
+
+/** GET /api/feed/{id}/mentionable — who the user may @ in a comment on a card. */
+export function getMentionable(
+    config: ApiConfig,
+    postID: string
+): Promise<MentionableResponse> {
+    return request(
+        config,
+        "GET",
+        `/feed/${encodeURIComponent(postID)}/mentionable`,
         undefined,
         { auth: true }
     )

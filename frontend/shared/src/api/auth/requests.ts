@@ -53,6 +53,79 @@ export function register(
     })
 }
 
+/** A way to sign in other than a password. */
+export type SignInProvider = "APPLE" | "GOOGLE"
+
+/**
+ * The answer to {@link socialSignIn}: `tokens` if it signed in, or
+ * `needsUsername` if no account has that Apple or Google account yet. Then ask
+ * for a username and call it again with one, to make an account with `email`.
+ */
+export interface SocialSignInResponse {
+    tokens?: TokenResponse | null
+    needsUsername: boolean
+    email?: string | null
+}
+
+/**
+ * POST /api/auth/social — sign in with an identity token from Apple or Google,
+ * or with `username`, make an account with it. An account already using the
+ * provider's email isn't joined: its owner signs in with their password and
+ * connects the provider in Settings ({@link connectSignIn}).
+ */
+export function socialSignIn(
+    config: ApiConfig,
+    provider: SignInProvider,
+    idToken: string,
+    options: {
+        /** Apple's, so the server can revoke its access when the account goes. */
+        authorizationCode?: string | null
+        username?: string
+        timezone?: string
+    } = {}
+): Promise<SocialSignInResponse> {
+    return request(config, "POST", "/auth/social", {
+        provider,
+        idToken,
+        authorizationCode: options.authorizationCode ?? null,
+        username: options.username ?? null,
+        timezone: options.timezone ?? browserTimezone()
+    })
+}
+
+/** POST /api/auth/identities — connect an Apple or Google account to sign in with. */
+export function connectSignIn(
+    config: ApiConfig,
+    provider: SignInProvider,
+    idToken: string,
+    authorizationCode?: string | null
+): Promise<void> {
+    return request(
+        config,
+        "POST",
+        "/auth/identities",
+        { provider, idToken, authorizationCode: authorizationCode ?? null },
+        { auth: true, expectJson: false }
+    )
+}
+
+/**
+ * DELETE /api/auth/identities/{provider} — stop it signing in to this account.
+ * Refused if it's the only way in, with no password set.
+ */
+export function disconnectSignIn(
+    config: ApiConfig,
+    provider: SignInProvider
+): Promise<void> {
+    return request(
+        config,
+        "DELETE",
+        `/auth/identities/${provider.toLowerCase()}`,
+        undefined,
+        { auth: true, expectJson: false }
+    )
+}
+
 /**
  * Refresh a token and receive a new access token.
  *

@@ -18,9 +18,15 @@ import Animated, {
 } from "react-native-reanimated"
 import { scheduleOnRN } from "react-native-worklets"
 import { useColors } from "../theme"
+import { SpotlightTarget } from "./Spotlight"
 import { type AppSymbol, SymbolIcon } from "./SymbolIcon"
 
-export type TabBarItem = { label: string; sf: AppSymbol }
+export type TabBarItem = {
+    label: string
+    sf: AppSymbol
+    /** Its {@link SpotlightTarget} id, for a tour to point at it. */
+    tourID?: string
+}
 
 export const TAB_BAR_HEIGHT = 62
 
@@ -100,7 +106,7 @@ export function TabBar({
             />
             {tabs.map((tab, i) => {
                 const tint = i === active ? colors.ink : colors.ink3
-                return (
+                const item = (
                     <Pressable
                         key={tab.label}
                         onPress={() => onSelect(i)}
@@ -123,6 +129,17 @@ export function TabBar({
                             {tab.label}
                         </Text>
                     </Pressable>
+                )
+                return tab.tourID ? (
+                    <SpotlightTarget
+                        key={tab.label}
+                        id={tab.tourID}
+                        style={{ flex: 1 }}
+                    >
+                        {item}
+                    </SpotlightTarget>
+                ) : (
+                    item
                 )
             })}
         </>

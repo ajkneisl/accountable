@@ -221,6 +221,9 @@ internal fun fcmPayload(token: String, push: Push): String =
                         put("channel_id", FCM_CHANNEL_ID)
                         // A later push with the same tag replaces the earlier one, like iOS threads group them.
                         push.thread?.let { put("tag", it) }
+                        // Shown beside the text, and large when expanded. Android has no way to swap
+                        // the app icon for it without handling the push natively.
+                        push.from?.avatarUrl?.let { put("image", it) }
                     }
                 }
             }

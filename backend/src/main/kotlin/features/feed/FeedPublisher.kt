@@ -260,7 +260,20 @@ private fun workoutChip(
     return Chip(goal, value, met, met)
 }
 
-private fun workoutKey(workoutID: UUID) = "workout:$workoutID"
+private const val WORKOUT_KEY = "workout:"
+
+private fun workoutKey(workoutID: UUID) = "$WORKOUT_KEY$workoutID"
+
+/** The workout on [userID]'s own card [postID]; null if the card isn't theirs or a workout's. */
+suspend fun workoutOfPost(userID: UUID, postID: UUID): UUID? = suspendTransaction {
+    FeedPosts.selectAll()
+        .where { (FeedPosts.id eq postID) and (FeedPosts.actorID eq userID) }
+        .limit(1)
+        .firstOrNull()
+        ?.get(FeedPosts.postKey)
+        ?.takeIf { it.startsWith(WORKOUT_KEY) }
+        ?.let { runCatching { UUID.fromString(it.removePrefix(WORKOUT_KEY)) }.getOrNull() }
+}
 
 /** Works out where goals stood on a given day, reading each metric's window only once. */
 private class GoalEvaluator(val userID: UUID, val zone: ZoneId, val now: Long) {

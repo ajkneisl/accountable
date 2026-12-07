@@ -20,11 +20,18 @@ import {
 import { useSignOut, userAtom } from "../../auth"
 import { LogoLink } from "../common/primitives"
 import { FormErrors, errorMessages, inputClass } from "../auth/AuthCard"
+import { FeedbackQueue } from "./FeedbackQueue"
 import { MfaGate } from "./MfaGate"
 import { Overview } from "./Overview"
 import { ago } from "./format"
 
-type Section = "overview" | "reports"
+type Section = "overview" | "reports" | "feedback"
+
+const SECTION_LABEL: Record<Section, string> = {
+    overview: "Overview",
+    reports: "Reports",
+    feedback: "Feedback"
+}
 
 /** The server refused an admin request: the session's two-factor code has run out. */
 const lostAccess = (err: unknown) =>
@@ -482,7 +489,7 @@ function AdminHome({ onLostAccess }: { onLostAccess: () => void }) {
     return (
         <>
             <nav className="mb-8 flex gap-6 border-b border-line text-[15px]">
-                {(["overview", "reports"] as const).map((s) => (
+                {(["overview", "reports", "feedback"] as const).map((s) => (
                     <button
                         key={s}
                         type="button"
@@ -494,7 +501,7 @@ function AdminHome({ onLostAccess }: { onLostAccess: () => void }) {
                                 : "border-transparent text-ink-3"
                         }`}
                     >
-                        {s === "overview" ? "Overview" : "Reports"}
+                        {SECTION_LABEL[s]}
                     </button>
                 ))}
             </nav>
@@ -503,6 +510,8 @@ function AdminHome({ onLostAccess }: { onLostAccess: () => void }) {
                     onLostAccess={onLostAccess}
                     onOpenReports={() => setSection("reports")}
                 />
+            ) : section === "feedback" ? (
+                <FeedbackQueue onLostAccess={onLostAccess} />
             ) : (
                 <>
                     <p className="mb-6 mt-0 max-w-[620px] text-[15px] leading-[1.5] text-ink-2">

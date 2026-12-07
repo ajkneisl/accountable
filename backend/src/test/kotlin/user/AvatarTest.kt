@@ -1,5 +1,6 @@
 package com.accountable.user
 
+import auth.UserIdentities
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
@@ -76,7 +77,7 @@ class AvatarTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens, Competitions, CompetitionMembers, CompetitionGoals)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities, Competitions, CompetitionMembers, CompetitionGoals)
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

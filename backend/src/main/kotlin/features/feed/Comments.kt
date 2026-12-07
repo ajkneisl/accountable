@@ -25,6 +25,9 @@ const val MAX_COMMENT = 280
 /** How many of a card's latest comments come with it in the feed. */
 internal const val PREVIEW_COMMENTS = 2
 
+/** Most people one comment can mention; any more stay plain text. */
+const val MAX_MENTIONS = 10
+
 /** A comment on a card. It goes when the card or its author does. */
 object FeedComments : Table("feed_comments") {
     val id = uuid("id").clientDefault { UUID.randomUUID() }
@@ -41,8 +44,20 @@ object FeedComments : Table("feed_comments") {
 }
 
 /**
+ * Who a comment mentions, by `@username` in its text: kept by ID, so a mention still points at the
+ * same person after they change their name. It goes with the comment or the person.
+ */
+object FeedCommentMentions : Table("feed_comment_mentions") {
+    val commentID = uuid("comment_id").references(FeedComments.id, onDelete = ReferenceOption.CASCADE)
+    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+
+    override val primaryKey = PrimaryKey(commentID, userID)
+}
+
+/**
  * A comment as one viewer sees it. [canDelete] is whether they may delete it: it's theirs, or it's
- * on their card.
+ * on their card. [mentions] is who its `@username`s name, of those the viewer can see; anyone else
+ * named in it is just text.
  */
 @Serializable
 data class FeedComment(
@@ -51,6 +66,7 @@ data class FeedComment(
     val text: String,
     val createdAt: Long,
     val canDelete: Boolean,
+    val mentions: List<FeedActor> = emptyList(),
 )
 
 /** Request body for [POST /feed/{id}/comments]. */
@@ -59,8 +75,23 @@ data class FeedComment(
 /** A card and every comment on it that the viewer can see, oldest first. */
 @Serializable data class FeedCommentsResponse(val post: FeedPostView, val comments: List<FeedComment>)
 
+/** Everyone the viewer may mention in a comment on a card, by username. */
+@Serializable data class MentionableResponse(val people: List<FeedActor>)
+
 /** What [addComment] did, for its notifications. */
-data class AddedComment(val comment: FeedComment, val postActor: UUID, val earlierAuthors: Set<UUID>)
+data class AddedComment(
+    val comment: FeedComment,
+    val postActor: UUID,
+    val earlierAuthors: Set<UUID>,
+    val mentioned: Set<UUID> = emptySet(),
+)
+
+/** `@username`, not inside a word or an email address. */
+private val MENTION = Regex("(?<![A-Za-z0-9_-])@([A-Za-z0-9_-]{3,32})(?![A-Za-z0-9_-])")
+
+/** The usernames [text] mentions, lowercased, in the order they first appear. */
+internal fun mentionedHandles(text: String): List<String> =
+    MENTION.findAll(text).map { it.groupValues[1].lowercase() }.distinct().toList()
 
 /**
  * [text] as it's stored: trimmed, with runs of blank lines kept to one. A 400 if nothing's left or
@@ -81,6 +112,36 @@ fun normalizeComment(text: String): String {
 
 private fun User.asActor() = FeedActor(id.toString(), username, displayColor, avatarVersion)
 
+/** Whether [viewer] may see [postID]. */
+private suspend fun canSee(viewer: UUID, postID: UUID): Boolean =
+    try {
+        requireVisible(viewer, postID)
+        true
+    } catch (e: Error) {
+        false
+    }
+
+/**
+ * Who [viewer] may mention on [postID], [actor]'s card: whoever would see both the card and
+ * [viewer]'s comment on it. That's [actor], and anyone [viewer] shares a competition with who can
+ * see the card.
+ */
+private suspend fun mentionable(viewer: UUID, postID: UUID, actor: UUID): List<User> {
+    val ids = (seenBy(viewer) + actor - viewer).filter { it == actor || canSee(it, postID) }
+    if (ids.isEmpty()) return emptyList()
+    return suspendTransaction {
+        Users.selectAll().where { Users.id inList ids }.map { it.toEntity<User>() }
+    }
+}
+
+/** Who [viewer] may mention in a comment on [postID], by name; a 404 if they can't see it. */
+suspend fun mentionableFor(viewer: UUID, postID: UUID): MentionableResponse {
+    val (actor, _) = requireVisible(viewer, postID)
+    return MentionableResponse(
+        mentionable(viewer, postID, actor).sortedBy { it.username.lowercase() }.map { it.asActor() }
+    )
+}
+
 /**
  * The comments on each of [postIDs] by people in [seen], oldest first. Someone [viewer] doesn't
  * share a competition with stays out of sight here too, as they do everywhere else. [actors] is who
@@ -98,9 +159,16 @@ internal fun commentsOn(
             .where { FeedComments.postID inList postIDs }
             .orderBy(FeedComments.createdAt to SortOrder.ASC, FeedComments.id to SortOrder.ASC)
             .filter { it[FeedComments.authorID] in seen || it[FeedComments.authorID] == actors[it[FeedComments.postID]] }
-    val authors =
+    // Mentions of people the viewer can't see stay plain text, as their comments stay hidden.
+    val mentions =
+        FeedCommentMentions.selectAll()
+            .where { FeedCommentMentions.commentID inList rows.map { it[FeedComments.id] } }
+            .groupBy({ it[FeedCommentMentions.commentID] }) { it[FeedCommentMentions.userID] }
+    val people =
         Users.selectAll()
-            .where { Users.id inList rows.map { it[FeedComments.authorID] }.distinct() }
+            .where {
+                Users.id inList (rows.map { it[FeedComments.authorID] } + mentions.values.flatten()).distinct()
+            }
             .map { it.toEntity<User>() }
             .associateBy { it.id }
     return rows.groupBy({ it[FeedComments.postID] }) { row ->
@@ -108,10 +176,15 @@ internal fun commentsOn(
         val postID = row[FeedComments.postID]
         FeedComment(
             id = row[FeedComments.id].toString(),
-            author = authors.getValue(author).asActor(),
+            author = people.getValue(author).asActor(),
             text = row[FeedComments.text],
             createdAt = row[FeedComments.createdAt],
             canDelete = author == viewer || actors[postID] == viewer,
+            mentions =
+                mentions[row[FeedComments.id]].orEmpty()
+                    .filter { it in seen || it == actors[postID] }
+                    .mapNotNull { people[it]?.asActor() }
+                    .sortedBy { mentionedHandles(row[FeedComments.text]).indexOf(it.username.lowercase()) },
         )
     }
 }
@@ -126,11 +199,21 @@ suspend fun commentsFor(viewer: UUID, postID: UUID): FeedCommentsResponse {
     return FeedCommentsResponse(post, comments[postID].orEmpty())
 }
 
-/** Comment [text] on [postID] as [viewer], who must be able to see it. */
+/**
+ * Comment [text] on [postID] as [viewer], who must be able to see it. Each `@username` in it names
+ * someone [viewer] may mention there, up to [MAX_MENTIONS]; any other is left as text.
+ */
 suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
     val (actor, _) = requireVisible(viewer, postID)
     val body = normalizeComment(text)
     val author = user.findUserByID(viewer) ?: Error.notFound("user")
+    val handles = mentionedHandles(body)
+    val mentioned =
+        if (handles.isEmpty()) emptyList()
+        else {
+            val byName = mentionable(viewer, postID, actor).associateBy { it.username.lowercase() }
+            handles.mapNotNull { byName[it] }.take(MAX_MENTIONS)
+        }
     val id = UUID.randomUUID()
     val now = System.currentTimeMillis()
     val earlier = suspendTransaction {
@@ -146,12 +229,26 @@ suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
             it[FeedComments.text] = body
             it[FeedComments.createdAt] = now
         }
+        for (person in mentioned) {
+            FeedCommentMentions.insert {
+                it[FeedCommentMentions.commentID] = id
+                it[FeedCommentMentions.userID] = person.id
+            }
+        }
         earlier
     }
     return AddedComment(
-        FeedComment(id.toString(), author.asActor(), body, now, canDelete = true),
+        FeedComment(
+            id.toString(),
+            author.asActor(),
+            body,
+            now,
+            canDelete = true,
+            mentions = mentioned.map { it.asActor() },
+        ),
         actor,
         earlier - viewer,
+        mentioned.map { it.id }.toSet(),
     )
 }
 

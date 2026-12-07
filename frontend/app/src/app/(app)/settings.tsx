@@ -36,6 +36,7 @@ import {
     DeleteAccountSheet
 } from "../../features/account/AccountSheets"
 import { useAvatarActions } from "../../features/account/avatar"
+import { SignInMethodRows } from "../../features/account/SignInMethods"
 import { openProfile } from "../../features/profile/open"
 import { useHabitPalette } from "../../features/habits/grid"
 import { IntegrationsPanel } from "../../features/integration/IntegrationsPanel"
@@ -58,6 +59,8 @@ import { CameraIcon, CheckIcon } from "../../ui/icons"
 import { Screen } from "../../ui/Screen"
 import { Button, Card, Display, ErrorList } from "../../ui/primitives"
 import { Row, Section } from "../../ui/SettingsList"
+import { useWalkthrough } from "../../features/tour/Walkthrough"
+import { FeedbackSheet } from "../../features/feedback/FeedbackSheet"
 import { TabStrip } from "../../ui/TabStrip"
 
 type Tab = "general" | "integrations"
@@ -113,7 +116,8 @@ const NOTIFICATIONS: { kind: NotificationKind; label: string }[] = [
     { kind: "COMPETITION_STANDINGS", label: "Competition standings" },
     { kind: "COMPETITION_RECAP", label: "Competition recap" },
     { kind: "FEED_LIKES", label: "Likes on your updates" },
-    { kind: "FEED_COMMENTS", label: "Comments on your updates" }
+    { kind: "FEED_COMMENTS", label: "Comments on your updates" },
+    { kind: "FEED_MENTIONS", label: "Mentions in comments" }
 ]
 
 const APPEARANCES: { choice: AppearanceChoice; label: string }[] = [
@@ -356,11 +360,15 @@ function TimezoneSection() {
 function AboutSection() {
     const version = Constants.expoConfig?.version ?? "—"
     const build = Constants.nativeBuildVersion
+    const { start: startTour } = useWalkthrough()
+    const [feedback, setFeedback] = useState(false)
 
     return (
         <Section title="About">
+            <Row first label="Take the tour" onPress={startTour} />
+            <Row label="Send feedback" onPress={() => setFeedback(true)} />
+            {feedback && <FeedbackSheet onClose={() => setFeedback(false)} />}
             <Row
-                first
                 label="App version"
                 value={build ? `${version} (${build})` : version}
             />
@@ -476,9 +484,14 @@ function GeneralTab() {
             <Section title="Security">
                 <Row
                     first
-                    label="Change password"
+                    label={
+                        user?.hasPassword === false
+                            ? "Set a password"
+                            : "Change password"
+                    }
                     onPress={() => setSheet("password")}
                 />
+                <SignInMethodRows />
             </Section>
 
             <AppearanceSection />

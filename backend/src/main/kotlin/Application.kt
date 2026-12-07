@@ -44,6 +44,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import features.feed.feedRoutes
 import features.moderation.adminRoutes
+import features.feedback.feedbackRoutes
 import features.moderation.reportRoutes
 import notifications.NotificationWorker
 import notifications.notificationRoutes
@@ -195,6 +196,7 @@ fun Application.configureModule() {
             dashboardRoutes()
             feedRoutes()
             reportRoutes()
+            feedbackRoutes()
             adminRoutes()
             notificationRoutes()
         }

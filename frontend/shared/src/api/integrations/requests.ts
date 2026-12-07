@@ -194,7 +194,7 @@ export interface Workout {
     calories: number
     happenedAt: number
     source: WorkoutSource
-    /** A manual workout's proof photo, for {@link workoutPhotoUrl}. */
+    /** Its photo, for {@link workoutPhotoUrl}: a manual workout's proof, or one added to a recorded one. */
     photoID?: string | null
     /** What a recorded workout carries as proof. */
     proof?: WorkoutProof | null
@@ -244,7 +244,7 @@ export function logWorkout(
     )
 }
 
-/** The URL of a manual workout's proof photo. Each photo has its own ID, so it's cached for good. */
+/** The URL of a workout's photo. Each photo has its own ID, so it's cached for good. */
 export function workoutPhotoUrl(config: ApiConfig, photoID: string): string {
     const baseUrl = config.baseUrl.replace(/\/$/, "")
     return `${baseUrl}/images/workouts/${encodeURIComponent(photoID)}`
