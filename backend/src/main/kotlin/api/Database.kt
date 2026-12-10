@@ -10,6 +10,7 @@ import integrations.AppleFitnessWorkouts
 import integrations.AppleHealthImports
 import integrations.api.IntegrationTables
 import integrations.api.UserIntegrations
+import features.feed.FeedCommentLikes
 import features.feed.FeedCommentMentions
 import features.feed.FeedComments
 import features.feed.FeedLikes
@@ -94,6 +95,7 @@ fun initDb() {
             FeedLikes,
             FeedComments,
             FeedCommentMentions,
+            FeedCommentLikes,
             UserReports,
             Feedback,
         )

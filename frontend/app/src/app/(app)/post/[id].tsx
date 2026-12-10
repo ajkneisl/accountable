@@ -2,8 +2,8 @@
 // it: the card, every comment on it oldest first, and a box at the bottom to
 // write one. Typing @ offers the people who'd see the comment to mention.
 // Holding a comment offers to delete it (your own, or any on your card) or
-// report it. The feeds behind are told what changed, so the card
-// shows the same count there.
+// report it; the heart beside someone else's comment likes it. The feeds
+// behind are told what changed, so the card shows the same count there.
 //
 // The server only shows a card, and a comment, to the people who could see it
 // on the feed or its author's profile.
@@ -29,9 +29,11 @@ import {
     type FeedPost,
     getComments,
     getMentionable,
+    likeComment,
     likeFeedPost,
     MAX_COMMENT,
     type MentionableResponse,
+    unlikeComment,
     unlikeFeedPost,
     useApi
 } from "@shared/index"
@@ -53,7 +55,7 @@ import { openProfile } from "../../../features/profile/open"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { BackBar } from "../../../ui/BackBar"
-import { SendIcon } from "../../../ui/icons"
+import { HeartIcon, SendIcon } from "../../../ui/icons"
 import { Display, ErrorList, Spinner } from "../../../ui/primitives"
 
 const MINUTE_MS = 60_000
@@ -81,13 +83,75 @@ function messageFor(err: unknown): string {
     return "Something went wrong"
 }
 
-/** One comment: who, how long ago, and what they said. */
-function CommentRow({
+/**
+ * The heart beside a comment and how many it has. Your own comment's hearts
+ * show but aren't yours to give, as on a card. Nothing shows for a server that
+ * predates comment likes.
+ */
+function CommentLike({
     comment,
-    onMenu
+    mine,
+    onPress
 }: {
     comment: FeedComment
+    mine: boolean
+    onPress: () => void
+}) {
+    const colors = useColors()
+    if (comment.likeCount === undefined) return null
+    const count = comment.likeCount
+    const liked = comment.likedByMe ?? false
+    const label = `${count} ${count === 1 ? "like" : "likes"}`
+    if (mine && count === 0) return <View className="w-7" />
+    const content = (
+        <>
+            <HeartIcon
+                color={liked ? colors.coral : colors.ink3}
+                size={16}
+                filled={liked}
+            />
+            {count > 0 && (
+                <Text className="text-[11px] font-semibold text-ink-3">
+                    {count}
+                </Text>
+            )}
+        </>
+    )
+    if (mine) {
+        return (
+            <View
+                accessibilityLabel={label}
+                className="w-7 items-center gap-0.5 pt-1"
+            >
+                {content}
+            </View>
+        )
+    }
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${liked ? "Unlike" : "Like"} comment, ${label}`}
+            accessibilityState={{ selected: liked }}
+            hitSlop={10}
+            onPress={onPress}
+            className="w-7 items-center gap-0.5 pt-1 active:opacity-60"
+        >
+            {content}
+        </Pressable>
+    )
+}
+
+/** One comment: who, how long ago, what they said, and its hearts. */
+function CommentRow({
+    comment,
+    mine,
+    onMenu,
+    onToggleLike
+}: {
+    comment: FeedComment
+    mine: boolean
     onMenu: () => void
+    onToggleLike: () => void
 }) {
     const scheme = useScheme()
     const fill = memberFill(comment.author.color, scheme)
@@ -126,6 +190,7 @@ function CommentRow({
                     <CommentText comment={comment} />
                 </Text>
             </View>
+            <CommentLike comment={comment} mine={mine} onPress={onToggleLike} />
         </Pressable>
     )
 }
@@ -270,6 +335,39 @@ export default function PostScreen() {
         }
     }
 
+    function setCommentLikes(
+        commentID: string,
+        likes: Pick<FeedComment, "likeCount" | "likedByMe">
+    ) {
+        setComments((prev) =>
+            prev.map((o) => (o.id === commentID ? { ...o, ...likes } : o))
+        )
+    }
+
+    // The feeds behind aren't told: they don't show comments' hearts, and this
+    // screen loads them fresh each time it opens.
+    async function toggleCommentLike(comment: FeedComment) {
+        if (!id) return
+        const liked = !comment.likedByMe
+        setCommentLikes(comment.id, {
+            likedByMe: liked,
+            likeCount: (comment.likeCount ?? 0) + (liked ? 1 : -1)
+        })
+        try {
+            const result = await (liked ? likeComment : unlikeComment)(
+                api,
+                id,
+                comment.id
+            )
+            setCommentLikes(comment.id, result)
+        } catch {
+            setCommentLikes(comment.id, {
+                likedByMe: comment.likedByMe,
+                likeCount: comment.likeCount
+            })
+        }
+    }
+
     const canSend = draft.trim().length > 0 && !sending
 
     return (
@@ -318,6 +416,12 @@ export default function PostScreen() {
                                         <CommentRow
                                             key={c.id}
                                             comment={c}
+                                            mine={
+                                                c.author.userID === user?.userID
+                                            }
+                                            onToggleLike={() =>
+                                                void toggleCommentLike(c)
+                                            }
                                             onMenu={() =>
                                                 showCommentMenu(
                                                     api,

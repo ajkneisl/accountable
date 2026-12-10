@@ -91,6 +91,19 @@ private val COMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.Created, added.comment)
 }
 
+/** PUT /api/feed/{id}/comments/{commentID}/like — heart someone else's comment. Idempotent. */
+private val COMMENT_LIKE_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val result = likeComment(userID, call.postID(), call.commentID())
+    if (result.firstLike) notifyCommentLiked(userID, result)
+    call.respond(result.likes)
+}
+
+/** DELETE /api/feed/{id}/comments/{commentID}/like — take back a heart on a comment. Idempotent. */
+private val COMMENT_UNLIKE_ROUTE: suspend RoutingContext.() -> Unit = {
+    call.respond(unlikeComment(call.userID(), call.postID(), call.commentID()))
+}
+
 /** GET /api/feed/{id}/mentionable — who the viewer may @ in a comment on the card. */
 private val MENTIONABLE_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(mentionableFor(call.userID(), call.postID()))
@@ -147,6 +160,12 @@ private val UNCOMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
 /** Longest stretch of a comment quoted in its notification. */
 private const val QUOTED_COMMENT = 120
 
+/** [text] on one line, cut to [QUOTED_COMMENT] characters for a notification. */
+private fun quoted(text: String): String {
+    val line = text.replace('\n', ' ')
+    return if (line.length > QUOTED_COMMENT) line.take(QUOTED_COMMENT - 1).trimEnd() + "…" else line
+}
+
 /**
  * Tell everyone it mentions about a new comment, then the card's owner and everyone who commented
  * on it before, unless they've opted out. Someone mentioned hears only of the mention. A failed push
@@ -154,8 +173,7 @@ private const val QUOTED_COMMENT = 120
  */
 private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) {
     val author = added.comment.author.username
-    val text = added.comment.text.replace('\n', ' ')
-    val body = if (text.length > QUOTED_COMMENT) text.take(QUOTED_COMMENT - 1).trimEnd() + "…" else text
+    val body = quoted(added.comment.text)
     val owner = added.postActor
     call.application.launch {
         val ownerName = findUserByID(owner)?.username
@@ -186,6 +204,22 @@ private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) 
                 )
             }
         }
+    }
+}
+
+/**
+ * Tell the comment's author, unless they've turned off like notifications. A failed push doesn't
+ * fail the like.
+ */
+private suspend fun notifyCommentLiked(likerID: UUID, like: CommentLikeResult) {
+    sendNow(like.authorID, NotificationKind.FEED_LIKES) {
+        val liker = findUserByID(likerID) ?: return@sendNow null
+        Push(
+            title = "${liker.username} liked your comment",
+            body = quoted(like.text),
+            thread = "feed-likes",
+            from = PushPerson(liker.id.toString(), avatarUrl(liker)),
+        )
     }
 }
 
@@ -230,6 +264,8 @@ fun Route.feedRoutes() {
             post("/{id}/comments", COMMENT_ROUTE)
             get("/{id}/mentionable", MENTIONABLE_ROUTE)
             delete("/{id}/comments/{commentID}", UNCOMMENT_ROUTE)
+            put("/{id}/comments/{commentID}/like", COMMENT_LIKE_ROUTE)
+            delete("/{id}/comments/{commentID}/like", COMMENT_UNLIKE_ROUTE)
             put("/{id}/photo", PHOTO_ROUTE)
             delete("/{id}/photo", UNPHOTO_ROUTE)
         }

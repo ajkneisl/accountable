@@ -164,12 +164,16 @@ export function MissingConnectionsCard({
 
     // One source connects right here; more go to the list of them all.
     const only = connectable.length === 1 ? connectable[0] : null
+    // Health and Screen Time open a system permission prompt straight from this
+    // button, so it reads "Continue": App Review (5.1.1(iv)) rejects "Connect".
+    const prompts =
+        only?.connection === "health" || only?.connection === SCREEN_TIME
     const action =
         connectable.length === 0
             ? null
             : only
               ? {
-                    label: `Connect ${only.label}`,
+                    label: prompts ? "Continue" : `Connect ${only.label}`,
                     run: () => {
                         if (only.connection === "health") void health.connect()
                         else if (only.connection === SCREEN_TIME)

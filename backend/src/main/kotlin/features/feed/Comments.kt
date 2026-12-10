@@ -15,6 +15,7 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
 import user.User
 import user.Users
 import user.displayColor
@@ -55,6 +56,19 @@ object FeedCommentMentions : Table("feed_comment_mentions") {
 }
 
 /**
+ * A heart on a comment. As with [FeedLikes], unliking clears [active] rather than deleting the row,
+ * so liking again doesn't send another push. It goes with the comment or the person.
+ */
+object FeedCommentLikes : Table("feed_comment_likes") {
+    val commentID = uuid("comment_id").references(FeedComments.id, onDelete = ReferenceOption.CASCADE)
+    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+    val active = bool("active").default(true)
+    val createdAt = long("created_at")
+
+    override val primaryKey = PrimaryKey(commentID, userID)
+}
+
+/**
  * A comment as one viewer sees it. [canDelete] is whether they may delete it: it's theirs, or it's
  * on their card. [mentions] is who its `@username`s name, of those the viewer can see; anyone else
  * named in it is just text.
@@ -67,6 +81,8 @@ data class FeedComment(
     val createdAt: Long,
     val canDelete: Boolean,
     val mentions: List<FeedActor> = emptyList(),
+    val likeCount: Long = 0,
+    val likedByMe: Boolean = false,
 )
 
 /** Request body for [POST /feed/{id}/comments]. */
@@ -164,6 +180,7 @@ internal fun commentsOn(
         FeedCommentMentions.selectAll()
             .where { FeedCommentMentions.commentID inList rows.map { it[FeedComments.id] } }
             .groupBy({ it[FeedCommentMentions.commentID] }) { it[FeedCommentMentions.userID] }
+    val likes = commentLikers(rows.map { it[FeedComments.id] })
     val people =
         Users.selectAll()
             .where {
@@ -185,6 +202,8 @@ internal fun commentsOn(
                     .filter { it in seen || it == actors[postID] }
                     .mapNotNull { people[it]?.asActor() }
                     .sortedBy { mentionedHandles(row[FeedComments.text]).indexOf(it.username.lowercase()) },
+            likeCount = likes[row[FeedComments.id]].orEmpty().size.toLong(),
+            likedByMe = viewer in likes[row[FeedComments.id]].orEmpty(),
         )
     }
 }
@@ -272,6 +291,70 @@ suspend fun deleteComment(viewer: UUID, postID: UUID, commentID: UUID) {
         }
     }
     if (deleted == 0) Error.notFound("comment")
+}
+
+/** Who has a heart on each of [commentIDs] now. Call inside a transaction. */
+private fun commentLikers(commentIDs: List<UUID>): Map<UUID, Set<UUID>> {
+    if (commentIDs.isEmpty()) return emptyMap()
+    return FeedCommentLikes.selectAll()
+        .where { (FeedCommentLikes.commentID inList commentIDs) and (FeedCommentLikes.active eq true) }
+        .groupBy({ it[FeedCommentLikes.commentID] }) { it[FeedCommentLikes.userID] }
+        .mapValues { it.value.toSet() }
+}
+
+private fun commentLikesOn(commentID: UUID, viewer: UUID): FeedLikeResponse {
+    val likers = commentLikers(listOf(commentID))[commentID].orEmpty()
+    return FeedLikeResponse(likers.size.toLong(), viewer in likers)
+}
+
+/**
+ * The result of [likeComment]. [firstLike] is whether this person has never liked the comment
+ * before; [authorID] and [text] are for the notification.
+ */
+data class CommentLikeResult(
+    val likes: FeedLikeResponse,
+    val firstLike: Boolean,
+    val authorID: UUID,
+    val text: String,
+)
+
+/**
+ * Heart [commentID] on [postID] as [viewer], who must be able to see it. Idempotent. Hearts are for
+ * other people's comments, so your own is rejected.
+ */
+suspend fun likeComment(viewer: UUID, postID: UUID, commentID: UUID): CommentLikeResult {
+    val ref = requireVisibleComment(viewer, postID, commentID)
+    if (ref.authorID == viewer) Error.text("You can't like your own comment.")
+    return suspendTransaction {
+        val updated =
+            FeedCommentLikes.update({
+                (FeedCommentLikes.commentID eq commentID) and (FeedCommentLikes.userID eq viewer)
+            }) {
+                it[FeedCommentLikes.active] = true
+            }
+        if (updated == 0) {
+            FeedCommentLikes.insert {
+                it[FeedCommentLikes.commentID] = commentID
+                it[FeedCommentLikes.userID] = viewer
+                it[FeedCommentLikes.active] = true
+                it[FeedCommentLikes.createdAt] = System.currentTimeMillis()
+            }
+        }
+        CommentLikeResult(commentLikesOn(commentID, viewer), firstLike = updated == 0, ref.authorID, ref.text)
+    }
+}
+
+/** Take back a heart on [commentID]. Idempotent; a 404 if [viewer] can't see it. */
+suspend fun unlikeComment(viewer: UUID, postID: UUID, commentID: UUID): FeedLikeResponse {
+    requireVisibleComment(viewer, postID, commentID)
+    return suspendTransaction {
+        FeedCommentLikes.update({
+            (FeedCommentLikes.commentID eq commentID) and (FeedCommentLikes.userID eq viewer)
+        }) {
+            it[FeedCommentLikes.active] = false
+        }
+        commentLikesOn(commentID, viewer)
+    }
 }
 
 /** A comment as it is now, for reporting it. */

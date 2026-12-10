@@ -150,19 +150,25 @@ function SourceRow({
     )
 }
 
-/** Connect for a source that isn't yet, Manage for one that is. */
+/**
+ * Connect for a source that isn't yet, Manage for one that is. [connectLabel]
+ * replaces "Connect" where the press goes straight to a system permission
+ * prompt: App Review (5.1.1(iv)) wants "Continue" there, not "Connect".
+ */
 function SourceButton({
     connected,
     onConnect,
-    onManage
+    onManage,
+    connectLabel = "Connect"
 }: {
     connected: boolean
     onConnect: () => void
     onManage: () => void
+    connectLabel?: string
 }) {
     return (
         <Button
-            label={connected ? "Manage" : "Connect"}
+            label={connected ? "Manage" : connectLabel}
             variant={connected ? "line" : "primary"}
             size="sm"
             onPress={connected ? onManage : onConnect}
@@ -238,6 +244,7 @@ function AppleHealthRow({ first }: { first: boolean }) {
                 health.supported && (
                     <SourceButton
                         connected={health.connected}
+                        connectLabel="Continue"
                         onConnect={() => void health.connect()}
                         onManage={() =>
                             showMenu(HEALTH_SOURCE, [
@@ -294,6 +301,7 @@ function ScreenTimeRow({ first }: { first: boolean }) {
                 screenTime.supported && (
                     <SourceButton
                         connected={screenTime.connected}
+                        connectLabel="Continue"
                         onConnect={() => void screenTime.connect()}
                         onManage={() =>
                             showMenu("Screen Time", [

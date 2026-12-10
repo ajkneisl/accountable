@@ -16,6 +16,7 @@ import features.feed.ChessDetail
 import features.feed.DistanceDetail
 import features.feed.FeedCursor
 import features.feed.FeedCommentMentions
+import features.feed.FeedCommentLikes
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
@@ -45,6 +46,8 @@ import features.feed.MAX_COMMENT
 import features.feed.addComment
 import features.feed.commentsFor
 import features.feed.deleteComment
+import features.feed.likeComment
+import features.feed.unlikeComment
 import features.feed.mentionableFor
 import features.moderation.ReportAction
 import features.moderation.ReportReason
@@ -167,9 +170,11 @@ class FeedTest {
                 FeedLikes,
                 FeedComments,
                 FeedCommentMentions,
+                FeedCommentLikes,
                 UserReports,
             )
             UserReports.deleteAll()
+            FeedCommentLikes.deleteAll()
             FeedCommentMentions.deleteAll()
             FeedComments.deleteAll()
             FeedLikes.deleteAll()
@@ -1132,6 +1137,63 @@ class FeedTest {
         deleteComment(actor, postID, outsiders)
         deleteComment(viewer, postID, UUID.fromString(first.comment.id))
         assertEquals(listOf("thanks"), commentsFor(viewer, postID).comments.map { it.text })
+    }
+
+    @Test
+    fun `liking a comment is idempotent and shows to everyone who sees it`() = runBlocking {
+        val (actor, viewer) = pair()
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        val commentID = UUID.fromString(addComment(viewer, postID, "Nice work!").comment.id)
+
+        val first = likeComment(actor, postID, commentID)
+        assertTrue(first.firstLike)
+        assertEquals(viewer, first.authorID)
+        assertEquals("Nice work!", first.text)
+        assertEquals(1L, first.likes.likeCount)
+        assertEquals(1L, likeComment(actor, postID, commentID).likes.likeCount)
+
+        val mine = commentsFor(actor, postID).comments.single()
+        assertEquals(1L, mine.likeCount)
+        assertTrue(mine.likedByMe)
+        val theirs = posts(viewer).single().comments.single()
+        assertEquals(1L, theirs.likeCount)
+        assertFalse(theirs.likedByMe)
+
+        assertEquals(0L, unlikeComment(actor, postID, commentID).likeCount)
+        assertEquals(0L, unlikeComment(actor, postID, commentID).likeCount)
+        // Liking again doesn't notify a second time.
+        assertFalse(likeComment(actor, postID, commentID).firstLike)
+    }
+
+    @Test
+    fun `a comment you can't see, or your own, can't be liked`() = runBlocking {
+        val (actor, viewer) = pair()
+        val stranger = newUser()
+        // In another of actor's competitions, but not viewer's.
+        val outsider = newUser()
+        val elsewhere = createCompetition(actor, "Elsewhere").id
+        joinCompetition(outsider, elsewhere)
+        upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+        Thread.sleep(5)
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        val own = UUID.fromString(addComment(viewer, postID, "mine").comment.id)
+        val hidden = UUID.fromString(addComment(outsider, postID, "who's this?").comment.id)
+
+        assertEquals(400, assertFailsWith<Error> { likeComment(viewer, postID, own) }.statusCode)
+        assertEquals(404, assertFailsWith<Error> { likeComment(stranger, postID, own) }.statusCode)
+        assertEquals(404, assertFailsWith<Error> { unlikeComment(stranger, postID, own) }.statusCode)
+        // A missing comment on a visible card is Error.notFound, as for deleting or reporting one.
+        assertEquals(400, assertFailsWith<Error> { likeComment(viewer, postID, hidden) }.statusCode)
+        assertEquals(400, assertFailsWith<Error> { likeComment(viewer, postID, UUID.randomUUID()) }.statusCode)
+
+        // Deleting the comment takes its likes with it.
+        likeComment(actor, postID, own)
+        deleteComment(viewer, postID, own)
+        assertEquals(400, assertFailsWith<Error> { unlikeComment(actor, postID, own) }.statusCode)
     }
 
     @Test

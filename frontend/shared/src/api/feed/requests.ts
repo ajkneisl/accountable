@@ -105,6 +105,9 @@ export interface FeedComment {
      * servers. Any other `@` in the text is just text.
      */
     mentions?: FeedPost["actor"][]
+    /** Hearts on it; absent from older servers. */
+    likeCount?: number
+    likedByMe?: boolean
 }
 
 /** Most people one comment can mention; any more stay plain text. */
@@ -273,6 +276,36 @@ export function deleteComment(
         `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`,
         undefined,
         { auth: true, expectJson: false }
+    )
+}
+
+/** PUT /api/feed/{id}/comments/{commentID}/like — heart someone else's comment. Idempotent. */
+export function likeComment(
+    config: ApiConfig,
+    postID: string,
+    commentID: string
+): Promise<FeedLikeResponse> {
+    return request(
+        config,
+        "PUT",
+        `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}/like`,
+        undefined,
+        { auth: true }
+    )
+}
+
+/** DELETE /api/feed/{id}/comments/{commentID}/like — take back a heart on a comment. Idempotent. */
+export function unlikeComment(
+    config: ApiConfig,
+    postID: string,
+    commentID: string
+): Promise<FeedLikeResponse> {
+    return request(
+        config,
+        "DELETE",
+        `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}/like`,
+        undefined,
+        { auth: true }
     )
 }
 

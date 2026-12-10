@@ -64,6 +64,7 @@ import user.findUserByID
 import user.setAvatarVersion
 import user.Activity
 import features.feed.FeedCommentMentions
+import features.feed.FeedCommentLikes
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPosts
@@ -105,11 +106,13 @@ class AdminTest {
                 FeedLikes,
                 FeedComments,
                 FeedCommentMentions,
+                FeedCommentLikes,
                 UserIntegrations,
                 PushDevices,
             )
             PushDevices.deleteAll()
             UserIntegrations.deleteAll()
+            FeedCommentLikes.deleteAll()
             FeedCommentMentions.deleteAll()
             FeedComments.deleteAll()
             FeedLikes.deleteAll()
