@@ -20,11 +20,13 @@ import {
     useNotificationRouting
 } from "../../features/notifications/notifications"
 import { ScreenTimeProvider } from "../../features/screenTime/ScreenTimeData"
+import { useColors } from "../../theme"
 import { SpotlightProvider } from "../../ui/Spotlight"
 
 export default function AppLayout() {
     const api = useApi()
     const authed = useAtomValue(isAuthenticatedAtom)
+    const colors = useColors()
 
     useEffect(() => {
         if (!authed) return
@@ -32,7 +34,8 @@ export default function AppLayout() {
         // Asks the first time someone signs in; settings can turn them on later.
         void enablePushes(api, true).catch((err) => {
             // Best-effort, but a dev build should say why it didn't work.
-            if (__DEV__) console.warn("Couldn't turn on push notifications", err)
+            if (__DEV__)
+                console.warn("Couldn't turn on push notifications", err)
         })
     }, [api, authed])
 
@@ -59,6 +62,18 @@ export default function AppLayout() {
                                 <Stack.Screen name="profile/[id]" />
                                 <Stack.Screen name="post/[id]" />
                                 <Stack.Screen name="settings" />
+                                <Stack.Screen
+                                    name="account"
+                                    options={{
+                                        presentation: "formSheet",
+                                        sheetAllowedDetents: "fitToContents",
+                                        sheetGrabberVisible: true,
+                                        // Solid, like the app's other sheets.
+                                        contentStyle: {
+                                            backgroundColor: colors.bg
+                                        }
+                                    }}
+                                />
                             </Stack>
                         </SpotlightProvider>
                     </HabitsProvider>

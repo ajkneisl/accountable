@@ -10,7 +10,7 @@ import type { CompetitionSummary } from "@shared/index"
 import { userAtom } from "../../../auth"
 import { EmptyState } from "../../../ui/EmptyState"
 import { Screen } from "../../../ui/Screen"
-import { SettingsButton } from "../../../ui/SettingsButton"
+import { AccountButton } from "../../../features/account/AccountButton"
 import { AddCard, Card, Chip, PageTitle } from "../../../ui/primitives"
 import { useAppData } from "../../../features/common/AppData"
 import { CompetitionIcon } from "../../../features/competition/components/CompetitionIcon"
@@ -58,7 +58,7 @@ export default function Competitions() {
         <Screen
             refreshing={loading}
             onRefresh={reload}
-            topRight={<SettingsButton />}
+            topRight={<AccountButton />}
         >
             <PageTitle>Competitions</PageTitle>
 

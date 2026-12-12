@@ -28,7 +28,7 @@ import { LoadError } from "../../../ui/LoadError"
 import { CircleButton } from "../../../ui/CircleButton"
 import { SymbolIcon } from "../../../ui/SymbolIcon"
 import { Screen } from "../../../ui/Screen"
-import { SettingsButton } from "../../../ui/SettingsButton"
+import { AccountButton } from "../../../features/account/AccountButton"
 import { SpotlightTarget } from "../../../ui/Spotlight"
 import {
     Button,
@@ -71,7 +71,7 @@ function HomeActions({ logWorkout }: { logWorkout: boolean }) {
                 <SyncAllButton />
             </SpotlightTarget>
             <SpotlightTarget id={TOUR.settings}>
-                <SettingsButton />
+                <AccountButton />
             </SpotlightTarget>
         </View>
     )

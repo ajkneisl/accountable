@@ -11,7 +11,7 @@ import { EditModeButton } from "../../../ui/EditModeButton"
 import { EmptyState } from "../../../ui/EmptyState"
 import { LoadError } from "../../../ui/LoadError"
 import { Screen } from "../../../ui/Screen"
-import { SettingsButton } from "../../../ui/SettingsButton"
+import { AccountButton } from "../../../features/account/AccountButton"
 import { AddCard, PageTitle, Spinner } from "../../../ui/primitives"
 
 export default function Habits() {
@@ -42,7 +42,7 @@ export default function Habits() {
                             onChange={setEditing}
                         />
                     )}
-                    <SettingsButton />
+                    <AccountButton />
                 </View>
             }
         >

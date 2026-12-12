@@ -1,34 +1,31 @@
-// Which workouts count toward a workouts or calories goal, as two SwiftUI menus
-// in one grouped box: workout types (several can be picked; the menu stays open
-// while they are) and, for a workouts goal, the minimum length. Elsewhere
-// WorkoutFilterFields.tsx opens them as inline lists.
+// Which workouts count toward a workouts or calories goal, as two rows in one
+// grouped box that open native menus: workout types (several can be picked; the
+// menu stays open while they are) and, for a workouts goal, the minimum length.
+// Elsewhere WorkoutFilterFields.tsx opens them as inline lists.
+//
+// React Native draws each row, so its label and value line up like the rest
+// of the sheet. The SwiftUI menu sits over the whole row with an invisible
+// label, there only to open on a tap: SwiftUI content drawn in a Host sized
+// to fit lands off-center in a sheet, so none of what's seen comes from it.
 
 import type { ReactNode } from "react"
-import { View } from "react-native"
+import { StyleSheet, Text, View } from "react-native"
 import {
     Button,
     Divider,
-    HStack,
     Host,
-    Image,
     Menu,
-    Picker,
-    Spacer,
-    Text as SwiftText,
+    Rectangle,
     Toggle
 } from "@expo/ui/swift-ui"
 import {
-    font,
     foregroundStyle,
-    labelsHidden,
-    padding,
-    menuActionDismissBehavior,
-    pickerStyle,
-    tag,
-    tint
+    frame,
+    menuActionDismissBehavior
 } from "@expo/ui/swift-ui/modifiers"
 import { useColors } from "../../../theme"
 import { SheetField } from "../../../ui/Sheet"
+import { ChevronIcon } from "../../../ui/icons"
 import { WORKOUT_TYPES } from "../../integration/components/workoutTypes"
 import {
     MIN_WORKOUT_CHOICES,
@@ -38,39 +35,59 @@ import {
     type WorkoutFilterFieldsProps
 } from "./workoutFilters"
 
+/**
+ * A menu's tap target: fills the row, and all but invisible. Fully clear
+ * views don't take taps, so it keeps the faintest alpha.
+ */
+const TAP_TARGET = (
+    <Rectangle
+        modifiers={[
+            foregroundStyle("#00000002"),
+            frame({ maxWidth: Infinity, maxHeight: Infinity })
+        ]}
+    />
+)
+
 function Row({
     label,
+    value,
     first = false,
+    keepOpen = false,
     children
 }: {
     label: string
+    value: string
     first?: boolean
+    /** Keep the menu open after a pick, for picking several. */
+    keepOpen?: boolean
+    /** The menu's items. */
     children: ReactNode
 }) {
     const colors = useColors()
-    // The label and control share one SwiftUI HStack so they sit on one line,
-    // and the row centers the Host the way WorkoutTypePicker does: a Host
-    // sized only to its content's height, in a fixed-height row. A SwiftUI
-    // frame for the height draws its content high in the row instead.
     return (
         <View
-            className={`h-[52px] justify-center ${
+            className={`h-[52px] flex-row items-center justify-between px-4 ${
                 first ? "" : "border-t border-line-2"
             }`}
         >
-            <Host matchContents={{ vertical: true }}>
-                <HStack modifiers={[padding({ leading: 16, trailing: 12 })]}>
-                    <SwiftText
-                        modifiers={[
-                            font({ size: 16 }),
-                            foregroundStyle(colors.ink)
-                        ]}
-                    >
-                        {label}
-                    </SwiftText>
-                    <Spacer />
+            <Text className="text-[16px] text-ink">{label}</Text>
+            <View className="flex-row items-center gap-1">
+                <Text className="text-[16px] text-ink-2">{value}</Text>
+                <View style={{ transform: [{ rotate: "90deg" }] }}>
+                    <ChevronIcon color={colors.ink3} size={16} />
+                </View>
+            </View>
+            {/* A fixed size and no safe area, like SymbolIcon's framed Host:
+                SwiftUI would otherwise inset it in the sheet. */}
+            <Host style={StyleSheet.absoluteFill} ignoreSafeArea="all">
+                <Menu
+                    label={TAP_TARGET}
+                    modifiers={
+                        keepOpen ? [menuActionDismissBehavior("disabled")] : []
+                    }
+                >
                     {children}
-                </HStack>
+                </Menu>
             </Host>
         </View>
     )
@@ -83,72 +100,47 @@ export function WorkoutFilterFields({
     minWorkout,
     onMinWorkout
 }: WorkoutFilterFieldsProps) {
-    const colors = useColors()
     return (
         <SheetField label="Counts">
-            <View className="rounded-[14px] border border-line bg-bg-card">
-                <Row label="Workout type" first>
-                    <Menu
-                        label={
-                            <HStack spacing={4}>
-                                <SwiftText>
-                                    {workoutTypesSummary(types)}
-                                </SwiftText>
-                                <Image
-                                    systemName="chevron.up.chevron.down"
-                                    size={12}
-                                />
-                            </HStack>
-                        }
-                        modifiers={[
-                            tint(colors.ink2),
-                            menuActionDismissBehavior("disabled")
-                        ]}
-                    >
-                        <Button
-                            label="Any type"
-                            systemImage={
-                                types === null ? "checkmark" : undefined
+            <View className="overflow-hidden rounded-[14px] border border-line bg-bg-card">
+                <Row
+                    label="Workout type"
+                    value={workoutTypesSummary(types)}
+                    first
+                    keepOpen
+                >
+                    <Button
+                        label="Any type"
+                        systemImage={types === null ? "checkmark" : undefined}
+                        onPress={() => onTypes(null)}
+                    />
+                    <Divider />
+                    {WORKOUT_TYPES.map((t) => (
+                        <Toggle
+                            key={t.value}
+                            label={t.label}
+                            isOn={types?.includes(t.value) ?? false}
+                            onIsOnChange={() =>
+                                onTypes(toggleWorkoutType(types, t.value))
                             }
-                            onPress={() => onTypes(null)}
                         />
-                        <Divider />
-                        {WORKOUT_TYPES.map((t) => (
-                            <Toggle
-                                key={t.value}
-                                label={t.label}
-                                isOn={types?.includes(t.value) ?? false}
-                                onIsOnChange={() =>
-                                    onTypes(toggleWorkoutType(types, t.value))
-                                }
-                            />
-                        ))}
-                    </Menu>
+                    ))}
                 </Row>
                 {showMinWorkout && (
-                    <Row label="Minimum length">
-                        <Picker
-                            label="Minimum length"
-                            // SwiftUI tags can't be null, so 0 stands for any length.
-                            selection={minWorkout ?? 0}
-                            onSelectionChange={(m) =>
-                                onMinWorkout(m ? Number(m) : null)
-                            }
-                            modifiers={[
-                                pickerStyle("menu"),
-                                labelsHidden(),
-                                tint(colors.ink2)
-                            ]}
-                        >
-                            {MIN_WORKOUT_CHOICES.map((m) => (
-                                <SwiftText
-                                    key={m ?? 0}
-                                    modifiers={[tag(m ?? 0)]}
-                                >
-                                    {minWorkoutLabel(m)}
-                                </SwiftText>
-                            ))}
-                        </Picker>
+                    <Row
+                        label="Minimum length"
+                        value={minWorkoutLabel(minWorkout)}
+                    >
+                        {MIN_WORKOUT_CHOICES.map((m) => (
+                            <Button
+                                key={m ?? "any"}
+                                label={minWorkoutLabel(m)}
+                                systemImage={
+                                    minWorkout === m ? "checkmark" : undefined
+                                }
+                                onPress={() => onMinWorkout(m)}
+                            />
+                        ))}
                     </Row>
                 )}
             </View>

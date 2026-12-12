@@ -30,7 +30,7 @@ import { EmptyState } from "../../../ui/EmptyState"
 import { LoadError } from "../../../ui/LoadError"
 import { EditModeButton } from "../../../ui/EditModeButton"
 import { Screen } from "../../../ui/Screen"
-import { SettingsButton } from "../../../ui/SettingsButton"
+import { AccountButton } from "../../../features/account/AccountButton"
 import { WeekHeading } from "../../../ui/WeekHeading"
 import { ChevronIcon } from "../../../ui/icons"
 import { AddCard, Card, PageTitle, Spinner } from "../../../ui/primitives"
@@ -196,7 +196,7 @@ export default function Goals() {
                             onChange={setEditing}
                         />
                     )}
-                    <SettingsButton />
+                    <AccountButton />
                 </View>
             }
         >
@@ -229,6 +229,7 @@ export default function Goals() {
                         streak={data.streak}
                         history={data.history}
                         detail={data.historyDetail}
+                        goals={allGoals}
                     />
                 </Card>
             )}

@@ -3,12 +3,18 @@
 // counted or broke the streak.
 
 import { useState } from "react"
-import { Alert, Pressable, Text, View } from "react-native"
-import type { DayStatus, StreakDay, StreakDayGoal } from "@shared/index"
+import { Alert, LayoutAnimation, Pressable, Text, View } from "react-native"
+import type { DayStatus, Goal, StreakDay, StreakDayGoal } from "@shared/index"
 import { Palette, useColors } from "../../../theme"
-import { CheckIcon, CrossIcon, InfoIcon } from "../../../ui/icons"
+import { CheckIcon, ChevronIcon, CrossIcon, InfoIcon } from "../../../ui/icons"
 import { Mono } from "../../../ui/primitives"
-import { formatAmount, integrationVisual, isLimit, unitLabel } from "../types"
+import {
+    formatAmount,
+    integrationVisual,
+    isLimit,
+    isOnTrack,
+    unitLabel
+} from "../types"
 import { CardFigure } from "./CardFigure"
 
 const STREAK_EXPLANATION =
@@ -127,19 +133,84 @@ function GoalResult({ goal }: { goal: StreakDayGoal }) {
 }
 
 /**
- * The Goals tab's streak: the current run and a strip of the recent days.
- * Below the strip, one day is explained by the goals that decided it, missed
- * ones first; tapping a day picks it. It starts on why the streak broke if
- * it's at 0, or the last day that counted otherwise.
+ * The Goals tab's streak card. Rolled up, it's one line: the current run and
+ * how many goals are on track. Opened, it adds a strip of the recent days, and
+ * below it one day explained by the goals that decided it, missed ones first;
+ * tapping a day picks it. It starts on why the streak broke if it's at 0, or
+ * the last day that counted otherwise.
  */
 export function StreakSection({
+    streak,
+    history,
+    detail,
+    goals
+}: {
+    streak: number
+    history: DayStatus[]
+    /** [history] with each day's goals; absent from older servers. */
+    detail?: StreakDay[]
+    /** Every goal on the page, personal and competition, for the on-track count. */
+    goals: Goal[]
+}) {
+    const colors = useColors()
+    const [open, setOpen] = useState(false)
+    const onTrack = goals.filter((g) => isOnTrack(g)).length
+    function toggle() {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut)
+        setOpen((o) => !o)
+    }
+
+    return (
+        <View className="gap-4">
+            <Pressable
+                onPress={toggle}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: open }}
+                accessibilityLabel={`${streak} day streak, ${onTrack} of ${goals.length} goals on track`}
+                className="flex-row items-center justify-between active:opacity-60"
+            >
+                <View className="flex-row items-baseline gap-1.5">
+                    <Mono className="text-[28px] font-bold text-ink">
+                        {streak}
+                    </Mono>
+                    <Text className="text-[15px] text-ink-3">day streak</Text>
+                </View>
+                <View className="flex-row items-center gap-1.5">
+                    <Text className="text-[15px] text-ink-3">
+                        <Mono className="text-[15px] font-semibold text-ink">
+                            {onTrack}/{goals.length}
+                        </Mono>{" "}
+                        goals
+                    </Text>
+                    <View
+                        style={{
+                            transform: [{ rotate: open ? "270deg" : "90deg" }]
+                        }}
+                    >
+                        <ChevronIcon color={colors.ink3} size={16} />
+                    </View>
+                </View>
+            </Pressable>
+
+            {open && (
+                <StreakDetail
+                    streak={streak}
+                    history={history}
+                    detail={detail}
+                />
+            )}
+        </View>
+    )
+}
+
+/** The opened streak card: the recent days, and why the picked one went as it did. */
+function StreakDetail({
     streak,
     history,
     detail
 }: {
     streak: number
     history: DayStatus[]
-    /** [history] with each day's goals; absent from older servers. */
     detail?: StreakDay[]
 }) {
     const colors = useColors()
@@ -156,23 +227,6 @@ export function StreakSection({
 
     return (
         <View className="gap-4">
-            <View className="flex-row items-center justify-between">
-                <View className="flex-row items-baseline gap-1.5">
-                    <Mono className="text-[28px] font-bold text-ink">
-                        {streak}
-                    </Mono>
-                    <Text className="text-[15px] text-ink-3">day streak</Text>
-                </View>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="How streaks work"
-                    hitSlop={10}
-                    onPress={() => Alert.alert("Streaks", STREAK_EXPLANATION)}
-                >
-                    <InfoIcon color={colors.ink3} size={16} />
-                </Pressable>
-            </View>
-
             {/* Each day's whole column is its tap target, gaps included: the
                 bars are narrow. The picked one is ringed. */}
             <View className="flex-row">
@@ -215,23 +269,37 @@ export function StreakSection({
                 ))}
             </View>
 
-            {day && (
-                <View className="gap-2">
+            <View className="gap-2">
+                <View className="flex-row items-center justify-between">
                     <Text className="text-[13px] text-ink-3">
-                        <Text className="font-semibold text-ink-2">
-                            {dayLabel(day.date, isToday)}
-                        </Text>
-                        {" · "}
-                        {verdict(day.status, isToday)}
+                        {day && (
+                            <>
+                                <Text className="font-semibold text-ink-2">
+                                    {dayLabel(day.date, isToday)}
+                                </Text>
+                                {" · "}
+                                {verdict(day.status, isToday)}
+                            </>
+                        )}
                     </Text>
-                    {goals.map((g) => (
-                        <GoalResult
-                            key={`${g.competition ?? ""}:${g.integration}:${g.metric}:${g.period}`}
-                            goal={g}
-                        />
-                    ))}
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="How streaks work"
+                        hitSlop={10}
+                        onPress={() =>
+                            Alert.alert("Streaks", STREAK_EXPLANATION)
+                        }
+                    >
+                        <InfoIcon color={colors.ink3} size={16} />
+                    </Pressable>
                 </View>
-            )}
+                {goals.map((g) => (
+                    <GoalResult
+                        key={`${g.competition ?? ""}:${g.integration}:${g.metric}:${g.period}`}
+                        goal={g}
+                    />
+                ))}
+            </View>
         </View>
     )
 }
