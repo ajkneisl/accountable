@@ -60,6 +60,9 @@ internal val LEGACY_FEED_SOURCES =
 internal val ACTIVITY_SOURCES =
     setOf(GitHub.name, LeetCode.name, ChessCom.name, AppleFitness.name)
 
+/** The source of an update someone wrote themselves, rather than one their data posted. */
+const val STATUS_SOURCE = "status"
+
 /** One card: a person's day on a source, or a single workout. */
 object FeedPosts : Table("feed_posts") {
     val id = uuid("id").clientDefault { UUID.randomUUID() }
@@ -83,6 +86,16 @@ object FeedPosts : Table("feed_posts") {
 
     /** When the card last gained something new. The feed sorts by this, so a growing card rises. */
     val lastActivityAt = long("last_activity_at")
+
+    /**
+     * For a written update, the one competition it was posted to: only its members see it. Null
+     * for one posted to the author's own feed, which everyone they share a competition with sees,
+     * and for every card their data posts.
+     */
+    val competitionID =
+        uuid("competition_id")
+            .references(Competitions.id, onDelete = ReferenceOption.CASCADE)
+            .nullable()
 
     override val primaryKey = PrimaryKey(id)
 
@@ -231,6 +244,22 @@ data class ScreenTimeDetail(val minutes: Long) : FeedDetail() {
     override fun summary() = "${duration(minutes)} of screen time"
 }
 
+/**
+ * An update someone wrote: some [text], some photos, or both. [photoIDs] are under
+ * [user.ImageKind.POST], in the order they were added. The card's audience is
+ * [FeedPosts.competitionID], not part of this.
+ */
+@Serializable
+@SerialName(STATUS_SOURCE)
+data class StatusDetail(val text: String = "", val photoIDs: List<String> = emptyList()) :
+    FeedDetail() {
+    override fun summary(): String {
+        if (text.isEmpty()) return if (photoIDs.size == 1) "a photo" else "${photoIDs.size} photos"
+        val line = text.replace('\n', ' ')
+        return "“${if (line.length > 120) line.take(119).trimEnd() + "…" else line}”"
+    }
+}
+
 private fun plural(count: Long, noun: String) = "$count $noun${if (count == 1L) "" else "s"}"
 
 private fun duration(minutes: Long) =
@@ -263,6 +292,15 @@ data class FeedGoalChip(
     val competitionPictureVersion: Long? = null,
 )
 
+/** The competition a written update was posted to. */
+@Serializable
+data class FeedCompetition(
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    val pictureVersion: Long? = null,
+)
+
 /** A card as one viewer sees it. */
 @Serializable
 data class FeedPostView(
@@ -280,6 +318,11 @@ data class FeedPostView(
     val commentCount: Long = 0,
     /** The latest few of them, oldest first, to show under the card. */
     val comments: List<FeedComment> = emptyList(),
+    /**
+     * For a written update posted to one competition, that competition; null for one posted to
+     * the author's own feed, for any other card, and when [viewer] has since left it.
+     */
+    val competition: FeedCompetition? = null,
 )
 
 /** A page of the feed. Pass [nextCursor] as `before` for the next; null means that's everything. */
@@ -316,32 +359,41 @@ private suspend fun sharedCompetitions(viewer: UUID): List<SharedCompetition> =
     }
 
 /**
- * Which cards [viewer] may see: their own, and for each competition they share with the actor, a
- * card on a source that competition has a goal on, from after both of them joined. A source that
- * only posts on a met goal also needs one of that competition's goals to be met on the card, so a
- * card earned by a private goal doesn't reach them. Evaluated on read so that leaving a competition
- * stops sharing with it straight away.
+ * Which cards [viewer] may see: their own, and for each competition they share with the actor,
+ * from after both of them joined, a card on a source that competition has a goal on, and the
+ * updates the actor wrote to their own feed or to that competition. A source that only posts on a
+ * met goal also needs one of that competition's goals to be met on the card, so a card earned by a
+ * private goal doesn't reach them. Evaluated on read so that leaving a competition stops sharing
+ * with it straight away.
  */
 private fun visibleTo(viewer: UUID, competitions: List<SharedCompetition>): Op<Boolean> {
     val rules =
         competitions.flatMap { competition ->
             val viewerJoined = competition.joinedAt.getValue(viewer)
-            if (competition.integrations.isEmpty()) return@flatMap emptyList<Op<Boolean>>()
+            val written =
+                (FeedPosts.integration eq STATUS_SOURCE) and
+                    (FeedPosts.competitionID.isNull() or (FeedPosts.competitionID eq competition.id))
             competition.joinedAt
                 .filterKeys { it != viewer }
                 .map { (actor, actorJoined) ->
-                    val earned =
-                        exists(
-                            FeedPostGoals.selectAll().where {
-                                (FeedPostGoals.postID eq FeedPosts.id) and
-                                    (FeedPostGoals.competitionID eq competition.id) and
-                                    (FeedPostGoals.met eq true)
-                            }
-                        )
+                    val shared =
+                        if (competition.integrations.isEmpty()) written
+                        else {
+                            val earned =
+                                exists(
+                                    FeedPostGoals.selectAll().where {
+                                        (FeedPostGoals.postID eq FeedPosts.id) and
+                                            (FeedPostGoals.competitionID eq competition.id) and
+                                            (FeedPostGoals.met eq true)
+                                    }
+                                )
+                            written or
+                                ((FeedPosts.integration inList competition.integrations) and
+                                    ((FeedPosts.integration inList ACTIVITY_SOURCES) or earned))
+                        }
                     (FeedPosts.actorID eq actor) and
-                        (FeedPosts.integration inList competition.integrations) and
                         (FeedPosts.createdAt greaterEq maxOf(viewerJoined, actorJoined)) and
-                        ((FeedPosts.integration inList ACTIVITY_SOURCES) or earned)
+                        shared
                 }
         }
     return (rules + (FeedPosts.actorID eq viewer)).compoundOr()
@@ -511,6 +563,12 @@ suspend fun feedFor(
                         likedByMe = viewer in likes[id].orEmpty(),
                         commentCount = comments[id].orEmpty().size.toLong(),
                         comments = comments[id].orEmpty().takeLast(PREVIEW_COMMENTS),
+                        competition =
+                            row[FeedPosts.competitionID]?.let { posted ->
+                                competitions.find { it.id == posted }?.let {
+                                    FeedCompetition(it.id.toString(), it.name, it.icon, it.pictureVersion)
+                                }
+                            },
                     )
                 },
             nextCursor =

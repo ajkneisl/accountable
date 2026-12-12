@@ -19,7 +19,7 @@ import {
     TextInput,
     View
 } from "react-native"
-import { useLocalSearchParams } from "expo-router"
+import { router, useLocalSearchParams } from "expo-router"
 import { useAtomValue } from "jotai"
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
@@ -44,6 +44,7 @@ import {
     showCommentMenu
 } from "../../../features/feed/comments"
 import { FeedCard } from "../../../features/feed/FeedCard"
+import { onStatusDeleted } from "../../../features/feed/status"
 import {
     CommentText,
     insertMention,
@@ -285,6 +286,15 @@ export default function PostScreen() {
         setSelection(cursor)
         setPlaceCursor(cursor)
     }
+
+    // Deleted here, there's nothing left to show.
+    useEffect(
+        () =>
+            onStatusDeleted((postID) => {
+                if (postID === id) router.back()
+            }),
+        [id]
+    )
 
     // Opened from the comment button: straight to writing one.
     useEffect(() => {

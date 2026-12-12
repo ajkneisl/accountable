@@ -9,6 +9,7 @@ export type ReportResolution =
     | "BIO_CLEARED"
     | "COMMENT_DELETED"
     | "PHOTO_REMOVED"
+    | "POST_DELETED"
 
 /** What a moderator can do about a report. */
 export type ReportAction =
@@ -18,6 +19,7 @@ export type ReportAction =
     | "CLEAR_BIO"
     | "DELETE_COMMENT"
     | "REMOVE_PHOTO"
+    | "DELETE_POST"
 
 /** A person as the admin pages show them, as they are now. */
 export interface AdminUser {
@@ -47,6 +49,13 @@ export interface AdminReport {
      * or workout photo is fetched with {@link getReportPicture}.
      */
     reportedComment?: string | null
+    /** The reported update's text, empty if it was only photos; null for other reports. */
+    reportedPostText?: string | null
+    /**
+     * How many photos the reported update had; each one's copy is fetched with
+     * {@link getReportPicture} and its index.
+     */
+    reportedPhotoCount?: number
     details?: string | null
     /**
      * The reported picture, name or bio has since been replaced, or the comment
@@ -76,12 +85,19 @@ export function listReports(
     )
 }
 
-/** GET /api/admin/reports/{id}/picture — the copy kept when it was reported. */
-export function getReportPicture(config: ApiConfig, id: string): Promise<Blob> {
+/**
+ * GET /api/admin/reports/{id}/picture — the copy kept when it was reported;
+ * for an update, its [index]th photo.
+ */
+export function getReportPicture(
+    config: ApiConfig,
+    id: string,
+    index = 0
+): Promise<Blob> {
     return request(
         config,
         "GET",
-        `/admin/reports/${encodeURIComponent(id)}/picture`,
+        `/admin/reports/${encodeURIComponent(id)}/picture?index=${index}`,
         undefined,
         { auth: true, expectBlob: true }
     )

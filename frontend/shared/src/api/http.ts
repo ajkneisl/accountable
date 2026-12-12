@@ -1,4 +1,4 @@
-import { ApiError, readErrorMessages } from "./errors"
+import { ApiError, NetworkError, readErrorMessages } from "./errors"
 
 /**
  * API Config for {@link request}
@@ -52,22 +52,28 @@ export async function request<T>(
     // A FormData goes as is: fetch sets the multipart Content-Type and boundary.
     const form = typeof FormData !== "undefined" && body instanceof FormData
 
-    const send = (token: string | null) => {
+    const send = async (token: string | null) => {
         const headers: Record<string, string> = {}
         if (body !== undefined && !form)
             headers["Content-Type"] = "application/json"
         if (token) headers["Authorization"] = `Bearer ${token}`
 
-        return fetchImpl(`${baseUrl}${path}`, {
-            method,
-            headers,
-            body:
-                body === undefined
-                    ? undefined
-                    : form
-                      ? (body as FormData)
-                      : JSON.stringify(body)
-        })
+        try {
+            return await fetchImpl(`${baseUrl}${path}`, {
+                method,
+                headers,
+                body:
+                    body === undefined
+                        ? undefined
+                        : form
+                          ? (body as FormData)
+                          : JSON.stringify(body)
+            })
+        } catch (err) {
+            // fetch only rejects when no response came back at all.
+            if (err instanceof Error && err.name === "AbortError") throw err
+            throw new NetworkError(err)
+        }
     }
 
     const token = opts.auth ? (config.getAccessToken?.() ?? null) : null

@@ -1,8 +1,8 @@
 // Picking a square photo — for a profile picture or a competition's picture.
 // The system photo picker (quick to open) hands over the original, then a crop
 // screen lets you move and pinch it into a square. The square is cut out and
-// shrunk here, so what's uploaded is small. A workout's proof photo is taken or
-// picked whole, and only shrunk.
+// shrunk here, so what's uploaded is small. A workout's proof photo, or the
+// photos on an update, are taken or picked whole, and only shrunk.
 
 import { type ReactNode, useRef, useState } from "react"
 import {
@@ -95,9 +95,35 @@ export async function pickProofPhoto(
         })
     }
     if (result.canceled) return null
+    return shrinkPhoto(result.assets[0].uri)
+}
+
+/**
+ * Up to [limit] photos for an update, picked from the library, each shrunk as
+ * {@link pickProofPhoto} does. Resolves with their file URIs, in the order
+ * picked; empty if cancelled.
+ */
+export async function pickLibraryPhotos(limit: number): Promise<string[]> {
+    if (limit <= 0) return []
+    const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsMultipleSelection: limit > 1,
+        selectionLimit: limit,
+        orderedSelection: true,
+        preferredAssetRepresentationMode:
+            ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current
+    })
+    if (result.canceled) return []
+    return Promise.all(
+        result.assets.slice(0, limit).map((a) => shrinkPhoto(a.uri))
+    )
+}
+
+/** The photo at [uri], upright and no bigger than [PROOF_SIZE], as a JPEG's URI. */
+async function shrinkPhoto(uri: string): Promise<string> {
     // Rendering through the manipulator also turns it upright for good, so the
     // server, which drops the photo's metadata, doesn't show it on its side.
-    const context = ImageManipulator.manipulate(result.assets[0].uri)
+    const context = ImageManipulator.manipulate(uri)
     const { width, height } = await context.renderAsync()
     if (Math.max(width, height) > PROOF_SIZE)
         context.resize(

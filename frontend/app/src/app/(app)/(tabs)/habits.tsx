@@ -4,14 +4,15 @@
 // New habit card is always at the end of the list.
 
 import { useState } from "react"
-import { Text, View } from "react-native"
+import { View } from "react-native"
 import { HabitCard } from "../../../features/habits/components/HabitCard"
 import { useHabits } from "../../../features/habits/HabitsData"
 import { EditModeButton } from "../../../ui/EditModeButton"
 import { EmptyState } from "../../../ui/EmptyState"
+import { LoadError } from "../../../ui/LoadError"
 import { Screen } from "../../../ui/Screen"
 import { SettingsButton } from "../../../ui/SettingsButton"
-import { AddCard, Card, PageTitle, Spinner } from "../../../ui/primitives"
+import { AddCard, PageTitle, Spinner } from "../../../ui/primitives"
 
 export default function Habits() {
     const {
@@ -48,9 +49,7 @@ export default function Habits() {
             <PageTitle>Habits</PageTitle>
 
             {error !== null && (
-                <Card className="bg-coral-soft p-4">
-                    <Text className="text-[13px] text-coral-ink">{error}</Text>
-                </Card>
+                <LoadError message={error} onRetry={reload} busy={loading} />
             )}
 
             {data === null && loading && (

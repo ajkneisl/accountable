@@ -1,0 +1,269 @@
+// Writing an update for the feed, from home: what to say, any photos, and
+// who it's for. Your own feed reaches everyone you share a competition with; a
+// competition reaches only its members.
+
+import { useState } from "react"
+import { Image, Pressable, Text, TextInput, View } from "react-native"
+import {
+    ApiError,
+    type CompetitionSummary,
+    type FeedPost,
+    MAX_STATUS,
+    MAX_STATUS_PHOTOS,
+    postStatus,
+    useApi
+} from "@shared/index"
+import { useColors } from "../../theme"
+import { CameraIcon, CrossIcon } from "../../ui/icons"
+import { showMenu } from "../../ui/menu"
+import { Sheet, SheetField } from "../../ui/Sheet"
+import { ErrorList, Spinner } from "../../ui/primitives"
+import { jpegUpload, pickLibraryPhotos, pickProofPhoto } from "../common/photo"
+import { CompetitionIcon } from "../competition/components/CompetitionIcon"
+
+/** The counter shows once this close to the limit. */
+const COUNT_FROM = MAX_STATUS - 100
+
+export function PostUpdateSheet({
+    competitions,
+    onClose,
+    onPosted
+}: {
+    /** The competitions the user is in, any of which they can post to. */
+    competitions: CompetitionSummary[]
+    onClose: () => void
+    /** With the card as the server stored it. */
+    onPosted: (post: FeedPost) => void
+}) {
+    const api = useApi()
+    const colors = useColors()
+    const [text, setText] = useState("")
+    // Null is their own feed.
+    const [audience, setAudience] = useState<string | null>(null)
+    // Shrunk JPEGs on the device, in the order they'll show.
+    const [photos, setPhotos] = useState<string[]>([])
+    const [picking, setPicking] = useState(false)
+    const [busy, setBusy] = useState(false)
+    const [errors, setErrors] = useState<string[]>([])
+    const room = MAX_STATUS_PHOTOS - photos.length
+
+    async function add(pick: () => Promise<string[]>) {
+        setPicking(true)
+        try {
+            const picked = await pick()
+            setPhotos((prev) =>
+                [...prev, ...picked].slice(0, MAX_STATUS_PHOTOS)
+            )
+        } catch (err) {
+            setErrors([
+                err instanceof Error
+                    ? `Couldn't add that photo: ${err.message}`
+                    : "Couldn't add that photo."
+            ])
+        } finally {
+            setPicking(false)
+        }
+    }
+
+    function addPhotos() {
+        showMenu("Add a photo", [
+            {
+                label: "Take photo",
+                run: () =>
+                    void add(async () => {
+                        const uri = await pickProofPhoto("camera")
+                        return uri ? [uri] : []
+                    })
+            },
+            {
+                label: "Choose from library",
+                run: () => void add(() => pickLibraryPhotos(room))
+            }
+        ])
+    }
+
+    async function post() {
+        if (!text.trim() && photos.length === 0) {
+            setErrors(["Write something or add a photo first."])
+            return
+        }
+        setErrors([])
+        setBusy(true)
+        try {
+            onPosted(
+                await postStatus(api, text, audience, photos.map(jpegUpload))
+            )
+            onClose()
+        } catch (err) {
+            setErrors(
+                err instanceof ApiError
+                    ? err.messages
+                    : ["Check your connection and try again."]
+            )
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    return (
+        <Sheet
+            title="Post an update"
+            onClose={onClose}
+            action={{
+                label: "Post",
+                onPress: () => void post(),
+                busy: busy || picking
+            }}
+        >
+            <SheetField
+                label="What's new?"
+                hint={
+                    text.length >= COUNT_FROM
+                        ? `${MAX_STATUS - text.length} characters left`
+                        : undefined
+                }
+            >
+                <TextInput
+                    value={text}
+                    onChangeText={setText}
+                    placeholder="A win, a setback, a plan for the week…"
+                    placeholderTextColor={colors.ink3}
+                    multiline
+                    autoFocus
+                    maxLength={MAX_STATUS}
+                    textAlignVertical="top"
+                    accessibilityLabel="Your update"
+                    style={{ minHeight: 140, fontSize: 17 }}
+                    className="rounded-[14px] border border-line bg-bg-card px-4 pb-3.5 pt-3.5 text-ink"
+                />
+            </SheetField>
+
+            <SheetField
+                label="Photos"
+                hint={`Up to ${MAX_STATUS_PHOTOS}. Everyone who sees the update sees them.`}
+            >
+                <View className="flex-row flex-wrap gap-2">
+                    {photos.map((uri, i) => (
+                        <View key={uri}>
+                            <Image
+                                source={{ uri }}
+                                accessibilityIgnoresInvertColors
+                                accessibilityLabel={`Photo ${i + 1}`}
+                                style={{
+                                    width: 76,
+                                    height: 76,
+                                    borderRadius: 12
+                                }}
+                                className="bg-bg-sunken"
+                            />
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Remove photo ${i + 1}`}
+                                hitSlop={8}
+                                onPress={() =>
+                                    setPhotos((prev) =>
+                                        prev.filter((p) => p !== uri)
+                                    )
+                                }
+                                className="absolute right-1 top-1 h-6 w-6 items-center justify-center rounded-full bg-black/60 active:opacity-70"
+                            >
+                                <CrossIcon color="#fff" size={12} />
+                            </Pressable>
+                        </View>
+                    ))}
+                    {room > 0 && (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Add a photo"
+                            accessibilityState={{ busy: picking }}
+                            disabled={picking}
+                            onPress={addPhotos}
+                            style={{ width: 76, height: 76 }}
+                            className="items-center justify-center rounded-[12px] border border-dashed border-line bg-bg-card active:opacity-70"
+                        >
+                            {picking ? (
+                                <Spinner size={18} />
+                            ) : (
+                                <CameraIcon color={colors.ink3} size={24} />
+                            )}
+                        </Pressable>
+                    )}
+                </View>
+            </SheetField>
+
+            <SheetField label="Post to">
+                <View className="gap-2" accessibilityRole="radiogroup">
+                    <AudienceOption
+                        selected={audience === null}
+                        onPress={() => setAudience(null)}
+                        label="Your feed"
+                        hint="Everyone in your competitions"
+                    />
+                    {competitions.map((c) => (
+                        <AudienceOption
+                            key={c.id}
+                            selected={audience === c.id}
+                            onPress={() => setAudience(c.id)}
+                            label={c.name}
+                            hint="Only its members"
+                            icon={
+                                <CompetitionIcon
+                                    id={c.id}
+                                    name={c.name}
+                                    icon={c.icon}
+                                    pictureVersion={c.pictureVersion}
+                                    size={28}
+                                />
+                            }
+                        />
+                    ))}
+                </View>
+            </SheetField>
+
+            <ErrorList errors={errors} />
+        </Sheet>
+    )
+}
+
+function AudienceOption({
+    selected,
+    onPress,
+    label,
+    hint,
+    icon
+}: {
+    selected: boolean
+    onPress: () => void
+    label: string
+    hint: string
+    icon?: React.ReactNode
+}) {
+    return (
+        <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={`${label}, ${hint}`}
+            onPress={onPress}
+            className={`flex-row items-center gap-3 rounded-[14px] border bg-bg-card px-4 py-3 ${
+                selected ? "border-ink" : "border-line"
+            }`}
+        >
+            <View
+                className={`h-5 w-5 items-center justify-center rounded-full border-2 ${
+                    selected ? "border-ink" : "border-line"
+                }`}
+            >
+                {selected && (
+                    <View className="h-2.5 w-2.5 rounded-full bg-ink" />
+                )}
+            </View>
+            {icon}
+            <View className="flex-1">
+                <Text numberOfLines={1} className="text-[16px] text-ink">
+                    {label}
+                </Text>
+                <Text className="text-[13px] text-ink-3">{hint}</Text>
+            </View>
+        </Pressable>
+    )
+}

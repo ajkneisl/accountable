@@ -10,6 +10,23 @@ export class ApiError extends Error {
     }
 }
 
+/**
+ * The request never got an answer: no internet, or the server can't be reached.
+ * The platform's own error (on iOS a full NSURLError dump) is kept as [cause]
+ * rather than shown, since its message means nothing to the person using the app.
+ */
+export class NetworkError extends Error {
+    constructor(cause?: unknown) {
+        super(
+            "Couldn't connect. Check your internet connection and try again.",
+            {
+                cause
+            }
+        )
+        this.name = "NetworkError"
+    }
+}
+
 export async function readErrorMessages(
     res: Response,
     method: string,

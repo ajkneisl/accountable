@@ -44,6 +44,15 @@ fun Route.reportRoutes() {
             call.respond(HttpStatusCode.NoContent)
         }
 
+        // POST /api/feed/{id}/report: { details? }, about a written update.
+        post("/feed/{id}/report") {
+            val userID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
+                ?: Error.text("invalid token")
+            val postID = call.uuid("id") ?: throw Error("That post does not exist.", 404)
+            reportStatus(userID, postID, call.receive<ReportContentRequest>().details)
+            call.respond(HttpStatusCode.NoContent)
+        }
+
         // POST /api/feed/{id}/photo/report: { details? }, about a workout card's proof photo.
         post("/feed/{id}/photo/report") {
             val userID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)

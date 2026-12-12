@@ -118,6 +118,10 @@ fun initDb() {
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS bio VARCHAR(160)")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_goals BOOLEAN NOT NULL DEFAULT TRUE")
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS photo_id UUID")
+        exec(
+            "ALTER TABLE feed_posts ADD COLUMN IF NOT EXISTS competition_id UUID " +
+                "REFERENCES competitions(id) ON DELETE CASCADE"
+        )
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS heart_rate_avg BIGINT")
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS heart_rate_max BIGINT")
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS distance_meters BIGINT")
@@ -126,6 +130,9 @@ fun initDb() {
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment_id UUID")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment VARCHAR(280)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS photo_id UUID")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS post_id UUID")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS post_text VARCHAR(500)")
+        exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS post_photos INTEGER")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolution VARCHAR(16)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS resolved_at BIGINT")
         exec(

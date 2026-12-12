@@ -22,6 +22,9 @@ enum class ImageKind(val folder: String) {
 
     /** A manual workout's proof photo, by its own random ID. */
     WORKOUT("workouts"),
+
+    /** A photo on a written update, by its own random ID. */
+    POST("posts"),
 }
 
 /** Where pictures are kept: one JPEG per user, competition or workout, replaced on each upload. */

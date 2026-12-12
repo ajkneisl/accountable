@@ -6,7 +6,9 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
+import io.ktor.server.request.contentType
 import io.ktor.server.request.receive
+import io.ktor.http.ContentType
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
@@ -63,6 +65,38 @@ private val FEED_ROUTE: suspend RoutingContext.() -> Unit = {
             runCatching { UUID.fromString(it) }.getOrNull() ?: Error.text("invalid actor")
         }
     call.respond(feedFor(call.userID(), before, limit, sources, actor))
+}
+
+private val statusJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+/**
+ * POST /api/feed — post an update: { text, competitionID? } as JSON, or multipart with that as the
+ * `status` field and up to [MAX_STATUS_PHOTOS] photos as its files. With a competition, only its
+ * members see it; without, everyone the author shares a competition with. Responds with the card.
+ */
+private val POST_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
+    val (req, photos) =
+        if (call.request.contentType().match(ContentType.MultiPart.FormData)) {
+            val upload = call.receiveUpload(maxFiles = MAX_STATUS_PHOTOS)
+            val req =
+                upload.fields["status"]
+                    ?.let { runCatching { statusJson.decodeFromString<PostStatusRequest>(it) }.getOrNull() }
+                    ?: Error.text("missing status")
+            req to upload.files
+        } else {
+            call.receive<PostStatusRequest>() to emptyList()
+        }
+    val competitionID =
+        req.competitionID?.let {
+            runCatching { UUID.fromString(it) }.getOrNull() ?: Error.notFound("competition")
+        }
+    call.respond(HttpStatusCode.Created, postStatus(call.userID(), req.text, competitionID, photos))
+}
+
+/** DELETE /api/feed/{id} — delete one of your own written updates. */
+private val DELETE_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
+    deleteStatus(call.userID(), call.postID())
+    call.respond(HttpStatusCode.NoContent)
 }
 
 /** PUT /api/feed/{id}/like — heart a card. Idempotent. */
@@ -258,6 +292,8 @@ fun Route.feedRoutes() {
     authenticate("jwt") {
         route("/feed") {
             get("", FEED_ROUTE)
+            post("", POST_STATUS_ROUTE)
+            delete("/{id}", DELETE_STATUS_ROUTE)
             put("/{id}/like", LIKE_ROUTE)
             delete("/{id}/like", UNLIKE_ROUTE)
             get("/{id}/comments", COMMENTS_ROUTE)

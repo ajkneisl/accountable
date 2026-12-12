@@ -1,7 +1,7 @@
-// One update in the feed: who, when, what they did (with a workout's proof),
-// where it leaves their goals, a heart, and its latest comments. Cards say
-// "Today" or a date rather than a time, since some sources only sync a few
-// times a day.
+// One update in the feed: who, when, what they did (with a workout's proof)
+// or what they wrote, where it leaves their goals, a heart, and its latest
+// comments. Cards say "Today" or a date rather than a time, since some sources
+// only sync a few times a day.
 
 import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
@@ -30,6 +30,8 @@ import {
 import { workoutLabel } from "../integration/components/WorkoutCard"
 import { openComments } from "./comments"
 import { CommentText } from "./mentions"
+import { reportUpdate, showOthersStatusMenu, showStatusMenu } from "./status"
+import { StatusPhotos } from "./StatusPhotos"
 import {
     AddProofPhoto,
     ProofFacts,
@@ -143,6 +145,9 @@ function describe(
                 title: `${duration(detail.minutes)} of screen time`,
                 lines: []
             }
+        case "status":
+            // Drawn as its own text rather than as a headline.
+            return { title: "", lines: [] }
         default:
             // A source newer than this build. The server only sends the ones
             // this build lists, so this is just a floor under that.
@@ -209,6 +214,7 @@ export function FeedCard({
         .find((m): m is DistanceUnit => m === "km" || m === "mi")
     const distanceUnit = goalUnit ?? deviceDistanceUnit()
     const { title, lines } = describe(post.detail, distanceUnit)
+    const status = post.detail.type === "status" ? post.detail : null
     const workout = post.detail.type === "apple_fitness" ? post.detail : null
     // On your own recorded workout, the photo's optional and yours to change.
     const editable = mine && workout != null && !workout.manual
@@ -218,10 +224,14 @@ export function FeedCard({
     const commentCount = post.commentCount ?? comments.length
     const goals = sortGoals(post.goals).filter((g) => hasResult(post, g))
     const headline = goals[0]
-    // Each competition once, with how it looks.
+    // Each competition once, with how it looks: the one a written update was
+    // posted to, or those its goals are from.
     const competitions = [
-        ...new Map(
-            post.goals.flatMap((g) =>
+        ...new Map([
+            ...(post.competition
+                ? [[post.competition.id, post.competition] as const]
+                : []),
+            ...post.goals.flatMap((g) =>
                 g.competitionID && g.competitionName
                     ? [
                           [
@@ -236,12 +246,20 @@ export function FeedCard({
                       ]
                     : []
             )
-        ).values()
+        ]).values()
     ]
 
     // Pressing who it's from opens their profile; holding someone else's offers
-    // to report their picture or name.
-    const report = mine ? undefined : () => showReportMenu(api, post.actor)
+    // to report their picture or name (and a written update, the update itself),
+    // and holding your own written update offers to delete it.
+    const report = mine
+        ? undefined
+        : status
+          ? () => showOthersStatusMenu(api, post.id, post.actor)
+          : () => showReportMenu(api, post.actor)
+    const manage =
+        mine && status ? () => showStatusMenu(api, post.id) : undefined
+    const hold = report ?? manage
 
     // Pressing anywhere else on the card opens its comments, unless they're
     // already listed below it (the comments screen itself). Its own buttons
@@ -254,7 +272,8 @@ export function FeedCard({
         <Pressable
             accessible={false}
             onPress={openPost}
-            disabled={!openPost}
+            onLongPress={status ? hold : undefined}
+            disabled={!openPost && !(status && hold)}
             className="active:opacity-90"
         >
             <Card className="gap-3 p-4">
@@ -266,17 +285,22 @@ export function FeedCard({
                             ? () => openProfile(post.actor.userID)
                             : openPost
                     }
-                    onLongPress={report}
+                    onLongPress={hold}
                     accessibilityRole="button"
                     accessibilityHint={
                         linksProfile ? "Opens their profile" : undefined
                     }
                     accessibilityActions={
-                        report
-                            ? [{ name: "longpress", label: "Report" }]
+                        hold
+                            ? [
+                                  {
+                                      name: "longpress",
+                                      label: report ? "Report" : "Delete update"
+                                  }
+                              ]
                             : undefined
                     }
-                    onAccessibilityAction={report}
+                    onAccessibilityAction={hold}
                     className="flex-row items-center gap-3 active:opacity-70"
                 >
                     <Avatar
@@ -318,20 +342,45 @@ export function FeedCard({
                     <IntegrationIcon name={post.integration} size={20} />
                 </Pressable>
 
-                <View className="gap-1">
-                    <Text className="text-[20px] font-semibold tracking-tight text-ink">
-                        {title}
-                    </Text>
-                    {lines.map((line) => (
-                        <Text
-                            key={line}
-                            numberOfLines={1}
-                            className="text-[13px] text-ink-2"
-                        >
-                            {line}
+                {status ? (
+                    <>
+                        {status.text.length > 0 && (
+                            <Text className="text-[16px] leading-[22px] text-ink">
+                                {status.text}
+                            </Text>
+                        )}
+                        <StatusPhotos
+                            photoIDs={status.photoIDs ?? []}
+                            username={post.actor.username}
+                            mine={mine}
+                            onReport={
+                                mine
+                                    ? undefined
+                                    : () =>
+                                          void reportUpdate(
+                                              api,
+                                              post.id,
+                                              post.actor.username
+                                          )
+                            }
+                        />
+                    </>
+                ) : (
+                    <View className="gap-1">
+                        <Text className="text-[20px] font-semibold tracking-tight text-ink">
+                            {title}
                         </Text>
-                    ))}
-                </View>
+                        {lines.map((line) => (
+                            <Text
+                                key={line}
+                                numberOfLines={1}
+                                className="text-[13px] text-ink-2"
+                            >
+                                {line}
+                            </Text>
+                        ))}
+                    </View>
+                )}
 
                 {photoID ? (
                     <ProofPhoto

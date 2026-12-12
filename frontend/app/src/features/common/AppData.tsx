@@ -94,13 +94,14 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         let cancelled = false
         setLoading(true)
-        setError(null)
         ;(async () => {
             try {
                 // One request for the whole dashboard (see GET /api/dashboard).
                 const d = await getDashboard(api)
                 if (cancelled) return
                 setData(d)
+                // Cleared only now, so a retry keeps the error up until it works.
+                setError(null)
             } catch (err) {
                 if (cancelled) return
                 setError(err instanceof Error ? err.message : "failed to load")

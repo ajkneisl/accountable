@@ -33,7 +33,7 @@ enum class NotificationKind {
     /** As it happens, not scheduled: someone liked one of the user's feed cards. */
     FEED_LIKES,
 
-    /** 1pm, Tuesday to Sunday: where the user stands this week in each competition. */
+    /** 1pm, Tuesday to Sunday: where the user stands this week, all competitions in one push. */
     COMPETITION_STANDINGS,
 
     /** As it happens: progress on workout goals once Apple Health hands over today's workout. */

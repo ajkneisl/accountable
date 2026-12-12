@@ -1,9 +1,9 @@
 // Home — today's goals up top, then the feed: what you and the people in your
-// competitions got done. Goal and competition data comes from the providers above
+// competitions got done, and what they had to say. Goal and competition data comes from the providers above
 // the tabs; the feed loads its own, and follows them so a sync shows up here too.
 
-import { useEffect, useRef } from "react"
-import { Text, View } from "react-native"
+import { useEffect, useRef, useState } from "react"
+import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
 import { useAtomValue } from "jotai"
 import { userAtom } from "../../../auth"
@@ -12,6 +12,9 @@ import { SyncAllButton } from "../../../features/dashboard/components/SyncAllBut
 import { TodayCard } from "../../../features/dashboard/components/TodayCard"
 import { FeedCard } from "../../../features/feed/FeedCard"
 import { FeedIntroCard } from "../../../features/feed/FeedIntroCard"
+import { PostUpdateSheet } from "../../../features/feed/PostUpdateSheet"
+import { memberFill, onMemberFill } from "../../../features/competition/colors"
+import { Avatar } from "../../../ui/Avatar"
 import { useFeed } from "../../../features/feed/useFeed"
 import { useHabits } from "../../../features/habits/HabitsData"
 import { MissingConnectionsCard } from "../../../features/integration/MissingConnections"
@@ -21,6 +24,7 @@ import {
     WalkthroughAutoStart
 } from "../../../features/tour/Walkthrough"
 import { EmptyState } from "../../../ui/EmptyState"
+import { LoadError } from "../../../ui/LoadError"
 import { CircleButton } from "../../../ui/CircleButton"
 import { SymbolIcon } from "../../../ui/SymbolIcon"
 import { Screen } from "../../../ui/Screen"
@@ -34,7 +38,7 @@ import {
     PageTitle,
     Spinner
 } from "../../../ui/primitives"
-import { useColors } from "../../../theme"
+import { useColors, useScheme } from "../../../theme"
 
 /**
  * Logging a workout (for anyone with a goal on them), then sync beside the gear,
@@ -95,11 +99,42 @@ function InviteCard() {
     )
 }
 
+/** A prompt at the top of the feed that opens the sheet to write an update. */
+function ComposeCard({ onPress }: { onPress: () => void }) {
+    const user = useAtomValue(userAtom)
+    const scheme = useScheme()
+    if (!user) return null
+    const fill = memberFill(user.color, scheme)
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Post an update"
+            onPress={onPress}
+            className="active:opacity-80"
+        >
+            <Card className="flex-row items-center gap-3 p-4">
+                <Avatar
+                    userID={user.userID}
+                    username={user.username}
+                    avatarVersion={user.avatarVersion}
+                    fill={fill}
+                    onFill={onMemberFill(fill, scheme)}
+                    size={36}
+                />
+                <Text className="flex-1 text-[15px] text-ink-3">
+                    Share an update…
+                </Text>
+            </Card>
+        </Pressable>
+    )
+}
+
 export default function Home() {
     const user = useAtomValue(userAtom)
     const { data, loading, error, reload } = useAppData()
     const habits = useHabits()
     const feed = useFeed()
+    const [composing, setComposing] = useState(false)
 
     // A sync publishes new cards, and it always ends by reloading the app data.
     const reloadFeed = feed.reload
@@ -130,9 +165,7 @@ export default function Home() {
                 onRefresh={refresh}
                 topRight={<HomeActions />}
             >
-                <Card className="bg-coral-soft p-4">
-                    <Text className="text-[13px] text-coral-ink">{error}</Text>
-                </Card>
+                <LoadError message={error} onRetry={refresh} busy={loading} />
             </Screen>
         )
     }
@@ -165,11 +198,11 @@ export default function Home() {
 
             {loadedOnce.current && !fresh && !competing && <InviteCard />}
 
-            {(posts.length > 0 ||
-                feed.error ||
-                (feed.posts !== null && competing)) && (
+            {(posts.length > 0 || feed.error || competing) && (
                 <Display size={22}>Recent activity</Display>
             )}
+
+            {competing && <ComposeCard onPress={() => setComposing(true)} />}
 
             {feed.error && posts.length === 0 && (
                 <Card className="gap-3 p-5">
@@ -208,6 +241,14 @@ export default function Home() {
                 <View className="items-center py-2">
                     <Spinner size={20} />
                 </View>
+            )}
+
+            {composing && (
+                <PostUpdateSheet
+                    competitions={data.competitions}
+                    onClose={() => setComposing(false)}
+                    onPosted={feed.prepend}
+                />
             )}
         </Screen>
     )

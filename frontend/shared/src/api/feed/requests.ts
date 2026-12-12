@@ -55,6 +55,14 @@ export type FeedDetail =
           draws: number
           losses: number
       }
+    | {
+          /** An update the person wrote themselves ({@link postStatus}). */
+          type: "status"
+          /** Empty if it's only photos. */
+          text: string
+          /** Its photos, for {@link statusPhotoUrl}, in order; absent or empty if none. */
+          photoIDs?: string[]
+      }
 
 /**
  * Every source this client can draw a card for: each `type` of {@link FeedDetail}.
@@ -69,8 +77,15 @@ export const FEED_SOURCES: FeedDetail["type"][] = [
     "apple_steps",
     "apple_distance",
     "apple_sleep",
-    "screen_time"
+    "screen_time",
+    "status"
 ]
+
+/** Longest written update the server accepts, in characters. */
+export const MAX_STATUS = 500
+
+/** Most photos one update can carry. */
+export const MAX_STATUS_PHOTOS = 4
 
 /** A goal's standing on a card. */
 export interface FeedGoalChip {
@@ -135,6 +150,16 @@ export interface FeedPost {
     commentCount?: number
     /** The latest few of them, oldest first. */
     comments?: FeedComment[]
+    /**
+     * For a written update posted to one competition, that competition; absent
+     * or null for one posted to the person's own feed, and for every other card.
+     */
+    competition?: {
+        id: string
+        name: string
+        icon?: string | null
+        pictureVersion?: number | null
+    } | null
 }
 
 export interface FeedResponse {
@@ -163,6 +188,59 @@ export function getFeed(
         (before ? `&before=${encodeURIComponent(before)}` : "") +
         (actor ? `&actor=${encodeURIComponent(actor)}` : "")
     return request(config, "GET", `/feed${query}`, undefined, { auth: true })
+}
+
+/**
+ * POST /api/feed — post an update: some text, up to {@link MAX_STATUS_PHOTOS}
+ * photos (Blobs on the web, {@link UploadFile}s in the app), or both. With
+ * [competitionID], only that competition's members see it; without, everyone
+ * the user shares a competition with. Resolves to the card as stored.
+ */
+export function postStatus(
+    config: ApiConfig,
+    text: string,
+    competitionID?: string | null,
+    photos: (Blob | UploadFile)[] = []
+): Promise<FeedPost> {
+    const status = { text, competitionID: competitionID ?? null }
+    if (photos.length === 0)
+        return request(config, "POST", "/feed", status, { auth: true })
+    const form = new FormData()
+    form.append("status", JSON.stringify(status))
+    for (const photo of photos) form.append("photo", photo as Blob)
+    return request(config, "POST", "/feed", form, { auth: true })
+}
+
+/** The URL of a photo on a written update. Each has its own ID, so it's cached for good. */
+export function statusPhotoUrl(config: ApiConfig, photoID: string): string {
+    const baseUrl = config.baseUrl.replace(/\/$/, "")
+    return `${baseUrl}/images/posts/${encodeURIComponent(photoID)}`
+}
+
+/** POST /api/feed/{id}/report — report someone's written update to the moderators. */
+export function reportStatus(
+    config: ApiConfig,
+    postID: string,
+    details?: string
+): Promise<void> {
+    return request(
+        config,
+        "POST",
+        `/feed/${encodeURIComponent(postID)}/report`,
+        { details },
+        { auth: true, expectJson: false }
+    )
+}
+
+/** DELETE /api/feed/{id} — delete one of your own written updates. */
+export function deleteStatus(config: ApiConfig, id: string): Promise<void> {
+    return request(
+        config,
+        "DELETE",
+        `/feed/${encodeURIComponent(id)}`,
+        undefined,
+        { auth: true, expectJson: false }
+    )
 }
 
 /** PUT /api/feed/{id}/like — heart a card. Idempotent. */

@@ -23,6 +23,7 @@ import {
     localWeekStart
 } from "../../../features/dashboard/types"
 import { EmptyState } from "../../../ui/EmptyState"
+import { LoadError } from "../../../ui/LoadError"
 import { EditModeButton } from "../../../ui/EditModeButton"
 import { Screen } from "../../../ui/Screen"
 import { SettingsButton } from "../../../ui/SettingsButton"
@@ -152,9 +153,7 @@ export default function Goals() {
             <PageTitle>Goals</PageTitle>
 
             {error !== null && (
-                <Card className="bg-coral-soft p-4">
-                    <Text className="text-[13px] text-coral-ink">{error}</Text>
-                </Card>
+                <LoadError message={error} onRetry={reload} busy={loading} />
             )}
 
             <MissingConnectionsCard goals={allGoals} />

@@ -65,10 +65,12 @@ fun Route.adminRoutes() {
                 call.respond(listReports(resolved))
             }
 
-            // GET /api/admin/reports/{id}/picture: the copy kept when the picture was reported.
+            // GET /api/admin/reports/{id}/picture?index={n}: the copy kept when the picture was
+            // reported; for an update, its nth photo (from 0, the default).
             get("/reports/{id}/picture") {
                 call.requireAdmin()
-                val jpeg = reportedPicture(call.uuidParam("id", "report"))
+                val index = call.request.queryParameters["index"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val jpeg = reportedPicture(call.uuidParam("id", "report"), index)
                 if (jpeg == null) {
                     call.respond(HttpStatusCode.NotFound)
                     return@get

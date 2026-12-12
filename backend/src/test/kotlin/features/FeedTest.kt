@@ -24,7 +24,10 @@ import features.feed.FeedPostView
 import features.feed.FeedPosts
 import features.feed.GitHubDetail
 import features.feed.LEGACY_FEED_SOURCES
+import features.feed.StatusDetail
 import features.feed.WorkoutDetail
+import features.feed.deleteStatus
+import features.feed.postStatus
 import features.feed.deleteWorkoutPost
 import features.feed.feedFor
 import features.feed.likePost
@@ -53,6 +56,8 @@ import features.moderation.ReportAction
 import features.moderation.ReportReason
 import features.moderation.UserReports
 import features.moderation.reportComment
+import features.moderation.reportCopyID
+import features.moderation.reportStatus
 import features.moderation.reportWorkoutPhoto
 import features.moderation.resolveReport
 import io.ktor.client.request.forms.formData
@@ -1269,6 +1274,224 @@ class FeedTest {
         assertEquals(0L, card.commentCount)
         assertNull((card.detail as WorkoutDetail).photoID)
         assertNull(Images.storage.get(ImageKind.WORKOUT, photoID))
+    }
+
+    // --- written updates
+
+    @Test
+    fun `an update to your own feed reaches everyone you share a competition with`() = runBlocking {
+        val author = newUser()
+        val friend = newUser()
+        val other = newUser()
+        val stranger = newUser()
+        // No goals in either: written updates don't need one.
+        val first = createCompetition(author, "First").id
+        joinCompetition(friend, first)
+        val second = createCompetition(other, "Second").id
+        joinCompetition(author, second)
+        Thread.sleep(5)
+
+        val posted = postStatus(author, "  Hit a new PR today!\n\n\n\nFeeling good  ", null)
+        assertEquals("status", posted.integration)
+        assertEquals(StatusDetail("Hit a new PR today!\n\nFeeling good"), posted.detail)
+        assertNull(posted.competition)
+
+        for (viewer in listOf(author, friend, other)) {
+            assertEquals(posted.id, posts(viewer).single().id)
+        }
+        assertTrue(posts(stranger).isEmpty())
+        assertEquals(posted.id, feedFor(friend, null, 50, actor = author).posts.single().id)
+
+        // Only the author can delete it, and it's gone for everyone.
+        val postID = UUID.fromString(posted.id)
+        assertFailsWith<Error> { deleteStatus(friend, postID) }
+        deleteStatus(author, postID)
+        assertTrue(posts(friend).isEmpty())
+        assertTrue(posts(author).isEmpty())
+    }
+
+    @Test
+    fun `an update to a competition only reaches its members`() = runBlocking {
+        val (author, member, competition) = pair()
+        val outsider = newUser()
+        val elsewhere = createCompetition(outsider, "Elsewhere").id
+        joinCompetition(author, elsewhere)
+        Thread.sleep(5)
+
+        val posted = postStatus(author, "Who's up for a run?", competition)
+        assertEquals(competition.toString(), posted.competition?.id)
+        assertEquals("Rivals", posted.competition?.name)
+
+        assertEquals(posted.id, posts(member).single().id)
+        assertEquals(competition.toString(), posts(member).single().competition?.id)
+        // Sharing a different competition with the author isn't enough.
+        assertTrue(posts(outsider).isEmpty())
+        assertTrue(feedFor(outsider, null, 50, actor = author).posts.isEmpty())
+
+        // Anyone who can see it can like and comment on it.
+        val postID = UUID.fromString(posted.id)
+        likePost(member, postID)
+        addComment(member, postID, "Count me in")
+        assertEquals(1L, posts(author).single().commentCount)
+
+        // Leaving the competition stops sharing it.
+        leaveCompetition(member, competition)
+        assertTrue(posts(member).isEmpty())
+    }
+
+    @Test
+    fun `an update can't go to a competition you're not in, or be empty`() = runBlocking {
+        val author = newUser()
+        val owner = newUser()
+        val notMine = createCompetition(owner, "Not mine").id
+        assertFailsWith<Error> { postStatus(author, "hi", notMine) }
+        assertFailsWith<Error> { postStatus(author, "   \n  ", null) }
+        assertFailsWith<Error> { postStatus(author, "five", null, List(5) { png() }) }
+        assertFailsWith<Error> { postStatus(author, "", null, listOf("not a picture".toByteArray())) }
+        assertFailsWith<Error> { postStatus(author, "x".repeat(501), null) }
+        assertTrue(posts(owner).isEmpty())
+    }
+
+    @Test
+    fun `an update can be just photos, which go when it does`() = runBlocking {
+        val (author, member) = pair()
+        val posted = postStatus(author, "  ", null, listOf(png(), png()))
+        val detail = posted.detail as StatusDetail
+        assertEquals("", detail.text)
+        assertEquals(2, detail.photoIDs.size)
+        val photoIDs = detail.photoIDs.map(UUID::fromString)
+        photoIDs.forEach { assertNotNull(Images.storage.get(ImageKind.POST, it)) }
+        assertEquals(detail, posts(member).single().detail)
+
+        deleteStatus(author, UUID.fromString(posted.id))
+        photoIDs.forEach { assertNull(Images.storage.get(ImageKind.POST, it)) }
+    }
+
+    @Test
+    fun `a reported update can be deleted by a moderator, photos and all`() = runBlocking {
+        val (author, member) = pair()
+        val stranger = newUser()
+        val posted = postStatus(author, "something rude", null, listOf(png(), png()))
+        val postID = UUID.fromString(posted.id)
+        val photoIDs = (posted.detail as StatusDetail).photoIDs.map(UUID::fromString)
+
+        assertFailsWith<Error> { reportStatus(author, postID, null) }
+        assertFailsWith<Error> { reportStatus(stranger, postID, null) }
+        reportStatus(member, postID, "not ok")
+        reportStatus(member, postID, null)
+        val report = transaction { UserReports.selectAll().single() }
+        assertEquals(ReportReason.POST, report[UserReports.reason])
+        assertEquals("something rude", report[UserReports.postText])
+        assertEquals(2, report[UserReports.postPhotos])
+        val reportID = report[UserReports.id]
+        // A copy of each photo is kept, in case it's gone by the time anyone looks.
+        (0..1).forEach { assertNotNull(Images.storage.get(ImageKind.REPORT, reportCopyID(reportID, it))) }
+
+        resolveReport(reportID, member, ReportAction.DELETE_POST)
+        assertTrue(posts(member).isEmpty())
+        assertTrue(posts(author).isEmpty())
+        photoIDs.forEach { assertNull(Images.storage.get(ImageKind.POST, it)) }
+        assertNotNull(Images.storage.get(ImageKind.REPORT, reportID))
+        Unit
+    }
+
+    @Test
+    fun `only a written update can be reported as one`() = runBlocking {
+        val (actor, viewer) = pair()
+        commits(actor, 3)
+        syncNow(actor)
+        assertFailsWith<Error> { reportStatus(viewer, UUID.fromString(posts(viewer).single().id), null) }
+        Unit
+    }
+
+    @Test
+    fun `a data card can't be deleted as if it were an update`() = runBlocking {
+        val (actor) = pair()
+        commits(actor, 3)
+        syncNow(actor)
+        val card = posts(actor).single()
+        assertFailsWith<Error> { deleteStatus(actor, UUID.fromString(card.id)) }
+        assertEquals(card.id, posts(actor).single().id)
+    }
+
+    @Test
+    fun `updates are posted and deleted over HTTP`() = testApplication {
+        application { configureModule() }
+        val client = createClient {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val author = client.register("status_author")
+        val member = client.register("status_member")
+        val authorID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(author) }.body<SelfResponse>().userID)
+        val memberID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(member) }.body<SelfResponse>().userID)
+        val competition = createCompetition(authorID, "Crew").id
+        joinCompetition(memberID, competition)
+        Thread.sleep(5)
+
+        val created =
+            client.post("/api/feed") {
+                bearerAuth(author)
+                contentType(ContentType.Application.Json)
+                setBody("""{"text":"Morning all","competitionID":"$competition"}""")
+            }
+        assertEquals(HttpStatusCode.Created, created.status)
+        val post = Json.parseToJsonElement(created.bodyAsText()).jsonObject
+        val id = post["id"]!!.jsonPrimitive.content
+        assertEquals("status", post["detail"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("Crew", post["competition"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+
+        // An app that doesn't list the source doesn't get the card.
+        val legacy = Json.parseToJsonElement(client.get("/api/feed") { bearerAuth(member) }.bodyAsText())
+        assertTrue(legacy.jsonObject["posts"]!!.jsonArray.isEmpty())
+        val current =
+            Json.parseToJsonElement(
+                client.get("/api/feed?sources=github,status") { bearerAuth(member) }.bodyAsText()
+            )
+        assertEquals(id, current.jsonObject["posts"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content)
+
+        // With photos, it goes as multipart.
+        val withPhoto =
+            client.submitFormWithBinaryData(
+                url = "/api/feed",
+                formData =
+                    formData {
+                        append("status", """{"text":"Look at this"}""")
+                        append(
+                            "photo",
+                            png(),
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "image/png")
+                                append(HttpHeaders.ContentDisposition, "filename=\"a.png\"")
+                            },
+                        )
+                    },
+            ) {
+                bearerAuth(author)
+            }
+        assertEquals(HttpStatusCode.Created, withPhoto.status)
+        val photoID =
+            Json.parseToJsonElement(withPhoto.bodyAsText())
+                .jsonObject["detail"]!!
+                .jsonObject["photoIDs"]!!
+                .jsonArray
+                .single()
+                .jsonPrimitive
+                .content
+        assertEquals(HttpStatusCode.OK, client.get("/api/images/posts/$photoID").status)
+        val photoPostID = Json.parseToJsonElement(withPhoto.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
+        val reported =
+            client.post("/api/feed/$photoPostID/report") {
+                bearerAuth(member)
+                contentType(ContentType.Application.Json)
+                setBody("""{"details":"spam"}""")
+            }
+        assertEquals(HttpStatusCode.NoContent, reported.status)
+
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/feed/$id") { bearerAuth(member) }.status)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/feed/$id") { bearerAuth(author) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.delete("/api/feed/$id") { bearerAuth(author) }.status)
     }
 
     // --- paging

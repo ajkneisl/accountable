@@ -152,22 +152,27 @@ suspend fun competitionRecaps(userID: UUID, now: Long): List<Push> =
     }
 
 /**
- * Where [userID] stands so far this week in each of their competitions that has goals and someone
- * to compete against. Ranked as on the board: by goals on pace, then streak.
+ * Where [userID] stands so far this week across their competitions that have goals and someone to
+ * compete against, as one push; null if there are none. With a single competition it opens that
+ * competition; with more it sums up each and opens the competitions tab. Ranked as on the board: by
+ * goals on pace, then streak.
  */
-suspend fun competitionStandings(userID: UUID, now: Long): List<Push> {
+suspend fun competitionStandings(userID: UUID, now: Long): Push? {
     val weekday = Instant.ofEpochMilli(now).atZone(zoneOf(userID)).dayOfWeek.value - 1
-    return competitionsFor(userID).mapNotNull { competition ->
-        val goals = goalsForCompetition(competition.id)
-        if (goals.isEmpty() || membersOf(competition.id).size < 2) return@mapNotNull null
+    val standings =
+        competitionsFor(userID).mapNotNull { competition ->
+            val goals = goalsForCompetition(competition.id)
+            if (goals.isEmpty() || membersOf(competition.id).size < 2) return@mapNotNull null
+            val placing =
+                placingOf(competition, goals, userID, now, weeksAgo = 0) { goal, vals, firstDay ->
+                    goal.onPace(vals, weekday, firstDay)
+                }
+            Triple(competition, goals.size, placing)
+        }
 
-        val placing =
-            placingOf(competition, goals, userID, now, weeksAgo = 0) { goal, vals, firstDay ->
-                goal.onPace(vals, weekday, firstDay)
-            }
+    standings.singleOrNull()?.let { (competition, goalCount, placing) ->
         val (me, rank, size, tiedWith, leader) = placing
-        val pace = "on pace for ${me.hits} of ${goals.size} goals"
-
+        val pace = "on pace for ${me.hits} of $goalCount goals"
         val body =
             when {
                 rank == 1 && tiedWith.isEmpty() -> "You're in 1st of $size, $pace."
@@ -176,8 +181,23 @@ suspend fun competitionStandings(userID: UUID, now: Long): List<Push> {
                     "You're ${ordinal(rank)} of $size, $pace. " +
                         "${leader.username} leads with ${leader.hits}."
             }
-        competitionPush(competition, body)
+        return competitionPush(competition, body)
     }
+    if (standings.isEmpty()) return null
+
+    val body =
+        standings.joinToString(" ") { (competition, goalCount, placing) ->
+            val (me, rank, size, tiedWith, leader) = placing
+            val pace = "${me.hits} of $goalCount on pace"
+            when {
+                rank == 1 && tiedWith.isEmpty() -> "${competition.name}: 1st of $size, $pace."
+                rank == 1 -> "${competition.name}: tied for 1st, $pace."
+                else ->
+                    "${competition.name}: ${ordinal(rank)} of $size, $pace " +
+                        "(${leader.username} leads with ${leader.hits})."
+            }
+        }
+    return Push("Competition standings", body, path = "/competitions", thread = "competition-standings")
 }
 
 /**

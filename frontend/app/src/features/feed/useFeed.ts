@@ -11,6 +11,7 @@ import {
     useApi
 } from "@shared/index"
 import { onCommentsChanged, PREVIEW_COMMENTS } from "./comments"
+import { onStatusDeleted } from "./status"
 
 export function useFeed(actor?: string) {
     const api = useApi()
@@ -85,6 +86,25 @@ export function useFeed(actor?: string) {
         []
     )
 
+    // A written update deleted anywhere leaves every list it's in.
+    useEffect(
+        () =>
+            onStatusDeleted((postID) =>
+                setPosts((prev) => prev?.filter((p) => p.id !== postID) ?? prev)
+            ),
+        []
+    )
+
+    /** Put a card just posted at the top, without waiting on a reload. */
+    const prepend = useCallback(
+        (post: FeedPost) =>
+            setPosts((prev) => [
+                post,
+                ...(prev ?? []).filter((p) => p.id !== post.id)
+            ]),
+        []
+    )
+
     const toggleLike = useCallback(
         async (post: FeedPost) => {
             const patch = (id: string, change: Partial<FeedPost>) =>
@@ -123,6 +143,7 @@ export function useFeed(actor?: string) {
         error,
         reload,
         loadMore,
+        prepend,
         toggleLike
     }
 }

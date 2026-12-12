@@ -328,11 +328,39 @@ class NotificationTest {
 
         assertEquals(
             "You're in 1st of 2, on pace for 1 of 1 goals.",
-            competitionStandings(leader, now).single().body,
+            competitionStandings(leader, now)!!.body,
         )
-        val standing = competitionStandings(other, now).single()
+        val standing = competitionStandings(other, now)!!
         assertEquals("/competition/${competition.id}", standing.path)
         assertEquals("You're 2nd of 2, on pace for 0 of 1 goals. leader leads with 1.", standing.body)
+    }
+
+    @Test
+    fun `competition standings sum up every competition in one push`() = runBlocking {
+        val me = newUser("me")
+        val rival = newUser("rival")
+        val steps = createCompetition(me, "Steps")
+        val walks = createCompetition(rival, "Walks")
+        joinCompetition(rival, steps.id)
+        joinCompetition(me, walks.id)
+        upsertCompetitionGoal(steps.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        upsertCompetitionGoal(walks.id, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+        seedSteps(me, -2, 1_000)
+        seedSteps(me, -1, 1_000)
+        seedSteps(rival, -2, 5_000)
+        seedSteps(rival, -1, 5_000)
+
+        val push = competitionStandings(me, now)!!
+        assertEquals("Competition standings", push.title)
+        assertEquals("/competitions", push.path)
+        assertTrue(
+            push.body in
+                listOf(
+                    "Steps: tied for 1st, 1 of 1 on pace. Walks: 2nd of 2, 0 of 1 on pace (rival leads with 1).",
+                    "Walks: 2nd of 2, 0 of 1 on pace (rival leads with 1). Steps: tied for 1st, 1 of 1 on pace.",
+                ),
+            push.body,
+        )
     }
 
     @Test

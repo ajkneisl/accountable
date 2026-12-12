@@ -1,5 +1,6 @@
 // The moderation queue: reports people filed from the app about someone's
-// profile picture, username or bio, and what a moderator can do about each. Only
+// profile picture, username, bio, comments, photos or updates, and what a
+// moderator can do about each. Only
 // admins reach it, after a two-factor code; the server checks both too.
 
 import { useEffect, useState } from "react"
@@ -45,7 +46,8 @@ const RESOLUTION_LABEL: Record<ReportResolution, string> = {
     USERNAME_RESET: "Username reset",
     BIO_CLEARED: "Bio cleared",
     COMMENT_DELETED: "Comment deleted",
-    PHOTO_REMOVED: "Photo removed"
+    PHOTO_REMOVED: "Photo removed",
+    POST_DELETED: "Update deleted"
 }
 
 const REASON_LABEL: Record<AdminReport["reason"], string> = {
@@ -53,7 +55,8 @@ const REASON_LABEL: Record<AdminReport["reason"], string> = {
     USERNAME: "Username",
     BIO: "Bio",
     COMMENT: "Comment",
-    WORKOUT_PHOTO: "Workout photo"
+    WORKOUT_PHOTO: "Workout photo",
+    POST: "Update"
 }
 
 /** What a report's take-down does, by what was reported. */
@@ -81,19 +84,27 @@ const TAKE_DOWN: Record<
         action: "REMOVE_PHOTO",
         label: "Remove photo",
         noun: "photo"
+    },
+    POST: {
+        action: "DELETE_POST",
+        label: "Delete update",
+        noun: "update"
     }
 }
 
-/** A comment or photo is deleted rather than changed; the rest can be replaced since. */
-const GOES_AWAY: AdminReport["reason"][] = ["COMMENT", "WORKOUT_PHOTO"]
+/** A comment, photo or update is deleted rather than changed; the rest can be replaced since. */
+const GOES_AWAY: AdminReport["reason"][] = ["COMMENT", "WORKOUT_PHOTO", "POST"]
 
 /** The picture kept when it was reported; it's behind auth, so it's fetched rather than linked. */
 function KeptPicture({
     reportID,
-    what = "profile picture"
+    what = "profile picture",
+    index = 0
 }: {
     reportID: string
     what?: string
+    /** Which of an update's photos. */
+    index?: number
 }) {
     const api = useApi()
     const [src, setSrc] = useState<string | null>(null)
@@ -102,7 +113,7 @@ function KeptPicture({
     useEffect(() => {
         let url: string | null = null
         let cancelled = false
-        getReportPicture(api, reportID).then(
+        getReportPicture(api, reportID, index).then(
             (blob) => {
                 if (cancelled) return
                 url = URL.createObjectURL(blob)
@@ -116,7 +127,7 @@ function KeptPicture({
             cancelled = true
             if (url) URL.revokeObjectURL(url)
         }
-    }, [api, reportID])
+    }, [api, reportID, index])
 
     if (missing)
         return (
@@ -142,8 +153,8 @@ function KeptPicture({
 function groupReports(reports: AdminReport[]): AdminReport[][] {
     const groups = new Map<string, AdminReport[]>()
     for (const r of reports) {
-        // A photo report doesn't say which photo, so each stands alone; the
-        // server still closes every report about it together.
+        // A photo or update report doesn't say which photo or update, so each
+        // stands alone; the server still closes every report about it together.
         const what =
             r.reason === "AVATAR"
                 ? r.reportedAvatarVersion
@@ -151,7 +162,7 @@ function groupReports(reports: AdminReport[]): AdminReport[][] {
                   ? r.reportedBio
                   : r.reason === "COMMENT"
                     ? r.reportedComment
-                    : r.reason === "WORKOUT_PHOTO"
+                    : r.reason === "WORKOUT_PHOTO" || r.reason === "POST"
                       ? r.id
                       : r.reportedUsername
         const key = `${r.reported.userID}:${r.reason}:${what}:${r.resolution ?? ""}`
@@ -230,6 +241,11 @@ function ReportCard({
             !confirm(`Remove ${current.username}'s workout photo?`)
         )
             return
+        if (
+            action === "DELETE_POST" &&
+            !confirm(`Delete ${current.username}'s update, photos and all?`)
+        )
+            return
         void run(() => resolveReport(api, report.id, action))
     }
 
@@ -260,7 +276,31 @@ function ReportCard({
             </div>
 
             <div className="flex flex-wrap items-start gap-6">
-                {isPicture ? (
+                {report.reason === "POST" ? (
+                    <div className="flex max-w-[560px] flex-col gap-1.5">
+                        {report.reportedPostText ? (
+                            <p className="m-0 whitespace-pre-wrap rounded-[10px] bg-bg-sunken px-4 py-3 text-[15px]">
+                                {report.reportedPostText}
+                            </p>
+                        ) : null}
+                        {(report.reportedPhotoCount ?? 0) > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                                {Array.from(
+                                    { length: report.reportedPhotoCount ?? 0 },
+                                    (_, i) => (
+                                        <KeptPicture
+                                            key={i}
+                                            reportID={report.id}
+                                            index={i}
+                                            what="photo on an update"
+                                        />
+                                    )
+                                )}
+                            </div>
+                        )}
+                        <span className="eyebrow">As reported</span>
+                    </div>
+                ) : isPicture ? (
                     <div className="flex flex-col gap-1.5">
                         <KeptPicture
                             reportID={report.id}

@@ -6,6 +6,8 @@ import email.Email
 import email.Mail
 import features.competition.shareACompetition
 import features.feed.MAX_COMMENT
+import features.feed.MAX_STATUS
+import features.feed.StatusDetail
 import features.feed.WorkoutDetail
 import features.feed.requireVisible
 import features.feed.requireVisibleComment
@@ -42,6 +44,9 @@ enum class ReportReason {
 
     /** The proof photo on one of their manual workouts. */
     WORKOUT_PHOTO,
+
+    /** An update they wrote: its text and photos. */
+    POST,
 }
 
 /** What a moderator did about a report. */
@@ -63,13 +68,17 @@ enum class ReportResolution {
 
     /** The reported workout photo was taken down. */
     PHOTO_REMOVED,
+
+    /** The reported update was deleted. */
+    POST_DELETED,
 }
 
 /**
  * One person's report about another. It keeps what was reported as it was then — the username, for
  * a picture its version (with a copy of the picture under [ImageKind.REPORT]), for a bio or comment
- * its text, and for a workout photo its ID (and a copy, as for a picture) — since any of them may
- * well have changed or gone by the time it's looked at.
+ * its text, for a workout photo its ID (and a copy, as for a picture), and for an update its ID,
+ * text and a copy of each photo (see [reportCopyID]) — since any of them may well have changed or
+ * gone by the time it's looked at.
  */
 object UserReports : Table("user_reports") {
     val id = uuid("id").clientDefault { UUID.randomUUID() }
@@ -94,6 +103,15 @@ object UserReports : Table("user_reports") {
 
     /** The reported photo, for a [ReportReason.WORKOUT_PHOTO] report. */
     val photoID = uuid("photo_id").nullable()
+
+    /** The reported update, for a [ReportReason.POST] report; it may since have been deleted. */
+    val postID = uuid("post_id").nullable()
+
+    /** The reported update's text; empty if it was only photos. */
+    val postText = varchar("post_text", MAX_STATUS).nullable()
+
+    /** How many photos the reported update had, each kept as a copy under [reportCopyID]. */
+    val postPhotos = integer("post_photos").nullable()
 
     /** Anything the reporter added. */
     val details = varchar("details", MAX_DETAILS).nullable()
@@ -142,7 +160,8 @@ suspend fun reportUser(
             ReportReason.USERNAME -> Snapshot()
             ReportReason.BIO -> Snapshot(bio = reported.bio ?: Error.text("they have no bio"))
             ReportReason.COMMENT,
-            ReportReason.WORKOUT_PHOTO -> Error.text("report that from the update it's on")
+            ReportReason.WORKOUT_PHOTO,
+            ReportReason.POST -> Error.text("report that from the update it's on")
         }
     fileReport(reporterID, reported, reason, snapshot, note)
 }
@@ -154,7 +173,17 @@ private data class Snapshot(
     val commentID: UUID? = null,
     val comment: String? = null,
     val photoID: UUID? = null,
+    val postID: UUID? = null,
+    val postText: String? = null,
+    val postPhotoIDs: List<UUID> = emptyList(),
 )
+
+/**
+ * Where the copy of the [index]th picture kept with [reportID] is, under [ImageKind.REPORT]: the
+ * first at the report's own ID, so a report with one picture keeps it where it always has.
+ */
+fun reportCopyID(reportID: UUID, index: Int): UUID =
+    if (index == 0) reportID else UUID.nameUUIDFromBytes("$reportID/$index".toByteArray())
 
 private fun tidyDetails(details: String?): String? {
     val note = details?.trim()?.takeIf { it.isNotEmpty() }
@@ -195,6 +224,28 @@ suspend fun reportWorkoutPhoto(reporterID: UUID, postID: UUID, details: String?)
     fileReport(reporterID, actor, ReportReason.WORKOUT_PHOTO, Snapshot(photoID = photoID), tidyDetails(details))
 }
 
+/**
+ * Report the written update [postID] on behalf of [reporterID], who must be able to see it.
+ * Reporting the same update twice is a no-op.
+ */
+suspend fun reportStatus(reporterID: UUID, postID: UUID, details: String?) {
+    val (actorID, detail) = requireVisible(reporterID, postID)
+    if (actorID == reporterID) Error.text("you can't report yourself")
+    val status = detail as? StatusDetail ?: Error.text("only a written update can be reported this way")
+    val actor = findUserByID(actorID) ?: Error.notFound("user")
+    fileReport(
+        reporterID,
+        actor,
+        ReportReason.POST,
+        Snapshot(
+            postID = postID,
+            postText = status.text,
+            postPhotoIDs = status.photoIDs.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() },
+        ),
+        tidyDetails(details),
+    )
+}
+
 /** Record a report, unless [reporterID] already reported the same thing, and tell the moderators. */
 private suspend fun fileReport(
     reporterID: UUID,
@@ -217,6 +268,7 @@ private suspend fun fileReport(
                                 ReportReason.BIO -> UserReports.bio eq snapshot.bio
                                 ReportReason.COMMENT -> UserReports.commentID eq snapshot.commentID
                                 ReportReason.WORKOUT_PHOTO -> UserReports.photoID eq snapshot.photoID
+                                ReportReason.POST -> UserReports.postID eq snapshot.postID
                             }
                     }
                     .limit(1)
@@ -235,6 +287,9 @@ private suspend fun fileReport(
                 it[UserReports.commentID] = snapshot.commentID
                 it[UserReports.comment] = snapshot.comment
                 it[UserReports.photoID] = snapshot.photoID
+                it[UserReports.postID] = snapshot.postID
+                it[UserReports.postText] = snapshot.postText
+                it[UserReports.postPhotos] = snapshot.postID?.let { snapshot.postPhotoIDs.size }
                 it[UserReports.details] = note
                 it[createdAt] = System.currentTimeMillis()
             }
@@ -244,19 +299,25 @@ private suspend fun fileReport(
     when (reason) {
         ReportReason.AVATAR -> keepReportedPicture(reportID, ImageKind.AVATAR, reported.id)
         ReportReason.WORKOUT_PHOTO -> keepReportedPicture(reportID, ImageKind.WORKOUT, snapshot.photoID!!)
+        ReportReason.POST ->
+            snapshot.postPhotoIDs.forEachIndexed { index, photoID ->
+                keepReportedPicture(reportID, ImageKind.POST, photoID, index)
+            }
         else -> {}
     }
     notifyModerators(reportID, reporterID, reported, reason, snapshot, note)
 }
 
 /**
- * A copy of the picture of [kind] at [id] as it is now, kept with [reportID]: it may be replaced or
- * deleted before anyone looks. Best-effort; the report stands without it.
+ * A copy of the picture of [kind] at [id] as it is now, kept with [reportID] as its [index]th: it
+ * may be replaced or deleted before anyone looks. Best-effort; the report stands without it.
  */
-private suspend fun keepReportedPicture(reportID: UUID, kind: ImageKind, id: UUID) {
+private suspend fun keepReportedPicture(reportID: UUID, kind: ImageKind, id: UUID, index: Int = 0) {
     withContext(Dispatchers.IO) {
         runCatching {
-                Images.storage.get(kind, id)?.let { Images.storage.put(ImageKind.REPORT, reportID, it) }
+                Images.storage.get(kind, id)?.let {
+                    Images.storage.put(ImageKind.REPORT, reportCopyID(reportID, index), it)
+                }
             }
             .onFailure { log.error("Couldn't keep the picture reported in {}", reportID, it) }
     }
@@ -278,6 +339,7 @@ private fun notifyModerators(
             ReportReason.BIO -> "bio"
             ReportReason.COMMENT -> "comment"
             ReportReason.WORKOUT_PHOTO -> "workout photo"
+            ReportReason.POST -> "update"
         }
     val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
     val lines = buildList {
@@ -298,6 +360,14 @@ private fun notifyModerators(
         if (reason == ReportReason.COMMENT) {
             add("")
             add("Comment: ${snapshot.comment}")
+        }
+        if (reason == ReportReason.POST) {
+            add("")
+            if (!snapshot.postText.isNullOrEmpty()) add("Update: ${snapshot.postText}")
+            snapshot.postPhotoIDs.forEach { add("Photo: $webUrl/api/images/posts/$it") }
+            if (snapshot.postPhotoIDs.isNotEmpty()) {
+                add("Copies are kept in ${ImageKind.REPORT.folder}/, the first at $reportID.jpg.")
+            }
         }
         if (reason == ReportReason.WORKOUT_PHOTO) {
             add("Photo: $webUrl/api/images/workouts/${snapshot.photoID}")

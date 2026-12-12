@@ -160,26 +160,39 @@ internal suspend fun RoutingCall.receivePictureJpeg(): ByteArray =
 private suspend fun RoutingCall.receivePicture(): ByteArray =
     receiveUpload().file ?: Error.text("missing picture")
 
-/** A multipart upload: its form fields by name, and its first file, if it has one. */
-class Upload(val fields: Map<String, String>, val file: ByteArray?)
+/** A multipart upload: its form fields by name, and its files in the order they came. */
+class Upload(val fields: Map<String, String>, val files: List<ByteArray>) {
+    /** Its first file, if it has one. */
+    val file: ByteArray?
+        get() = files.firstOrNull()
+}
 
-/** A multipart upload with a file of at most [MAX_UPLOAD_BYTES]; a 400 if the file is too big. */
-internal suspend fun RoutingCall.receiveUpload(): Upload {
-    var file: ByteArray? = null
+/**
+ * A multipart upload with files of at most [MAX_UPLOAD_BYTES] each; a 400 if one is too big. With
+ * the default of one file, any after the first are ignored; with more allowed, going past
+ * [maxFiles] is a 400.
+ */
+internal suspend fun RoutingCall.receiveUpload(maxFiles: Int = 1): Upload {
+    val files = mutableListOf<ByteArray>()
     val fields = mutableMapOf<String, String>()
     receiveMultipart(formFieldLimit = MAX_UPLOAD_BYTES + 1).forEachPart { part ->
-        if (part is PartData.FileItem && file == null) {
-            val bytes = part.provider().readRemaining(MAX_UPLOAD_BYTES + 1).readByteArray()
-            if (bytes.size > MAX_UPLOAD_BYTES) {
+        if (part is PartData.FileItem) {
+            if (files.size < maxFiles) {
+                val bytes = part.provider().readRemaining(MAX_UPLOAD_BYTES + 1).readByteArray()
+                if (bytes.size > MAX_UPLOAD_BYTES) {
+                    part.dispose()
+                    Error.text("picture must be at most 10 MB")
+                }
+                files += bytes
+            } else if (maxFiles > 1) {
                 part.dispose()
-                Error.text("picture must be at most 10 MB")
+                Error.text("at most $maxFiles photos")
             }
-            file = bytes
         }
         if (part is PartData.FormItem) part.name?.let { fields[it] = part.value }
         part.dispose()
     }
-    return Upload(fields, file)
+    return Upload(fields, files)
 }
 
 /** Every cached view that shows [userID]'s picture or name. */
@@ -222,6 +235,8 @@ fun Route.avatarRoutes() {
     // A workout's proof photo, by its own random ID: only those who can see the card learn it, and
     // a new photo gets a new ID, so it's cached for good too.
     get("/images/workouts/{id}") { call.respondImage(ImageKind.WORKOUT, immutable = true) }
+    // A written update's photo, the same way.
+    get("/images/posts/{id}") { call.respondImage(ImageKind.POST, immutable = true) }
 }
 
 /**

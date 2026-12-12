@@ -315,6 +315,7 @@ export type ReportReason =
     | "BIO"
     | "COMMENT"
     | "WORKOUT_PHOTO"
+    | "POST"
 
 /**
  * POST /api/users/{userID}/report — report someone you share a competition

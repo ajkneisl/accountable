@@ -114,17 +114,20 @@ internal fun mentionedHandles(text: String): List<String> =
  * it's longer than [MAX_COMMENT].
  */
 fun normalizeComment(text: String): String {
-    val tidy =
-        text
-            .replace("\r\n", "\n")
-            .lines()
-            .joinToString("\n") { it.trimEnd() }
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
+    val tidy = tidyText(text)
     if (tidy.isEmpty()) Error.text("write a comment first")
     if (tidy.length > MAX_COMMENT) Error.text("comments must be at most $MAX_COMMENT characters")
     return tidy
 }
+
+/** [text] trimmed, each line's trailing space dropped, and runs of blank lines kept to one. */
+internal fun tidyText(text: String): String =
+    text
+        .replace("\r\n", "\n")
+        .lines()
+        .joinToString("\n") { it.trimEnd() }
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
 
 private fun User.asActor() = FeedActor(id.toString(), username, displayColor, avatarVersion)
 
