@@ -222,7 +222,8 @@ export default function Goals() {
                 />
             )}
 
-            {goals.length > 0 && (
+            {/* The streak counts competition goals too, so it's here with only those. */}
+            {allGoals.length > 0 && (
                 <Card className="p-4">
                     <StreakSection
                         streak={data.streak}

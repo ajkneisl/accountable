@@ -14,6 +14,8 @@ export interface StreakDayGoal {
     value: number
     target: number
     met: boolean
+    /** The competition the goal is from; absent or null for a personal goal. */
+    competition?: string | null
 }
 
 /**

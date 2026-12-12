@@ -12,8 +12,9 @@ import { formatAmount, integrationVisual, isLimit, unitLabel } from "../types"
 import { CardFigure } from "./CardFigure"
 
 const STREAK_EXPLANATION =
-    "A day counts when you hit every daily goal due that day. Days with nothing " +
-    "due don't break it. Weekly goals are checked once the week ends."
+    "A day counts when you hit every daily goal due that day, your own and your " +
+    "competitions'. Days with nothing due don't break it. Weekly goals are " +
+    "checked once the week ends."
 
 /** Streak count with an info button that explains how days are counted. */
 export function StreakFigure({ streak }: { streak: number }) {
@@ -85,7 +86,10 @@ function dayLabel(date: number, isToday: boolean): string {
     })
 }
 
-/** One goal's result on the explained day: "GitHub commits    2 / 5  ✕". */
+/**
+ * One goal's result on the explained day: "GitHub commits    2 / 5  ✕", with
+ * the competition it's from under it.
+ */
 function GoalResult({ goal }: { goal: StreakDayGoal }) {
     const colors = useColors()
     const source = integrationVisual(goal.integration).sourceLabel
@@ -94,12 +98,19 @@ function GoalResult({ goal }: { goal: StreakDayGoal }) {
     const limit = isLimit(goal.integration, goal.metric) ? "≤ " : ""
     return (
         <View className="flex-row items-center gap-3">
-            <Text numberOfLines={1} className="flex-1 text-[14px] text-ink-2">
-                {source} {unit}
-                {goal.period === "WEEKLY" && (
-                    <Text className="text-ink-3"> · that week</Text>
+            <View className="flex-1">
+                <Text numberOfLines={1} className="text-[14px] text-ink-2">
+                    {source} {unit}
+                    {goal.period === "WEEKLY" && (
+                        <Text className="text-ink-3"> · that week</Text>
+                    )}
+                </Text>
+                {goal.competition && (
+                    <Text numberOfLines={1} className="text-[12px] text-ink-3">
+                        {goal.competition}
+                    </Text>
                 )}
-            </Text>
+            </View>
             <Mono
                 className={`text-[14px] ${goal.met ? "text-ink-3" : "text-ink"}`}
             >
@@ -162,7 +173,9 @@ export function StreakSection({
                 </Pressable>
             </View>
 
-            <View className="flex-row gap-1">
+            {/* Each day's whole column is its tap target, gaps included: the
+                bars are narrow. The picked one is ringed. */}
+            <View className="flex-row">
                 {history.map((s, i) => (
                     <Pressable
                         key={i}
@@ -175,28 +188,29 @@ export function StreakSection({
                                 ? `${dayLabel(days[i].date, i === history.length - 1)}: ${verdict(s, i === history.length - 1)}`
                                 : undefined
                         }
-                        hitSlop={{ top: 8, bottom: 8 }}
-                        className="flex-1 items-center gap-1.5"
+                        hitSlop={{ top: 6, bottom: 6 }}
+                        className="flex-1 px-[1.5px] py-1.5 active:opacity-60"
                     >
                         <View
-                            style={[
-                                {
-                                    height: 10,
-                                    borderRadius: 3,
-                                    alignSelf: "stretch"
-                                },
-                                dotStyle(colors, s, i === history.length - 1)
-                            ]}
-                        />
-                        <View
                             style={{
-                                height: 4,
-                                width: 4,
-                                borderRadius: 2,
-                                backgroundColor:
+                                padding: 2,
+                                borderRadius: 7,
+                                borderWidth: 1.5,
+                                borderColor:
                                     i === selected ? colors.ink : "transparent"
                             }}
-                        />
+                        >
+                            <View
+                                style={[
+                                    { height: 22, borderRadius: 4 },
+                                    dotStyle(
+                                        colors,
+                                        s,
+                                        i === history.length - 1
+                                    )
+                                ]}
+                            />
+                        </View>
                     </Pressable>
                 ))}
             </View>
@@ -212,7 +226,7 @@ export function StreakSection({
                     </Text>
                     {goals.map((g) => (
                         <GoalResult
-                            key={`${g.integration}:${g.metric}:${g.period}`}
+                            key={`${g.competition ?? ""}:${g.integration}:${g.metric}:${g.period}`}
                             goal={g}
                         />
                     ))}

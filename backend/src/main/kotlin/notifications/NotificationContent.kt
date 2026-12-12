@@ -28,6 +28,7 @@ import features.habits.habitStreak
 import features.habits.isDueOn
 import features.habits.habitsFor
 import features.streak.currentStreak
+import features.streak.streakGoalsFor
 import integrations.ImportedWorkout
 import integrations.ScreenTimeTable
 import integrations.api.startOfDay
@@ -114,17 +115,27 @@ suspend fun streakRisk(userID: UUID, now: Long): Push? {
     val zone = zoneOf(userID)
     val lines = mutableListOf<String>()
 
-    val goals = goalsFor(userID)
+    // The goals the streak counts: personal ones and the user's competitions'.
+    val streakGoals = streakGoalsFor(userID)
     val today = Instant.ofEpochMilli(now).atZone(zone).dayOfWeek
-    val daily = goals.filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(today) }
+    val daily =
+        streakGoals
+            .map { it.goal }
+            .filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(today) }
     if (daily.isNotEmpty()) {
         val connected = connectedIntegrations(userID)
         val unmet = daily.filterNot { it.isMet(progressFor(userID, it, now), it.integration in connected) }
         val fixable = unmet.isNotEmpty() && unmet.all(::fixableToday)
         // Today is unfinished, so this is the run ending yesterday.
-        val streak = if (fixable) currentStreak(userID, goals, now) else 0
+        val streak = if (fixable) currentStreak(userID, streakGoals, now) else 0
         if (streak >= MIN_STREAK) {
-            val missing = unmet.map { left(it, it.target - progressFor(userID, it, now), today = true) }
+            // A personal goal and a competition's on the same metric are listed once, by the higher target.
+            val missing =
+                unmet
+                    .groupBy { it.integration to it.metric }
+                    .values
+                    .map { same -> same.maxBy { it.target } }
+                    .map { left(it, it.target - progressFor(userID, it, now), today = true) }
             lines += "Your $streak-day goal streak ends at midnight: ${listed(missing)} to go."
         }
     }

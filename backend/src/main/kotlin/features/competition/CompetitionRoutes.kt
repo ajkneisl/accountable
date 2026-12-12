@@ -570,6 +570,8 @@ private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             minWorkoutMin = req.minWorkoutMin,
             workoutTypes = req.workoutTypes?.toSet(),
         )
+    // Members' own streaks count the competition's goals too.
+    membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
     Cache.invalidateCompetition(competition.id)
     call.respond(goal.toView())
 }
@@ -588,6 +590,7 @@ private val COMPETITION_GOAL_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
 
     val removed = deleteCompetitionGoal(competition.id, integration, metric, period)
     if (!removed) Error.notFound("goal")
+    membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
     Cache.invalidateCompetition(competition.id)
     call.respond(HttpStatusCode.NoContent)
 }

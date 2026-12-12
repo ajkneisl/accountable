@@ -16,6 +16,13 @@ import features.streak.currentStreak
 import features.goals.dayMask
 import features.streak.streakFor
 import features.streak.StreakDayGoal
+import features.streak.StreakGoal
+import features.competition.CompetitionGoals
+import features.competition.CompetitionMembers
+import features.competition.Competitions
+import features.competition.createCompetition
+import features.competition.joinCompetition
+import features.competition.upsertCompetitionGoal
 import features.streak.streakDays
 import features.streak.streakHistory
 import integrations.GitHubTable
@@ -65,7 +72,20 @@ class StreakTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, UserIntegrations, Goals, GitHubTable, LeetCodeTable, ScreenTimeTable)
+            SchemaUtils.create(
+                Users,
+                UserIntegrations,
+                Goals,
+                Competitions,
+                CompetitionMembers,
+                CompetitionGoals,
+                GitHubTable,
+                LeetCodeTable,
+                ScreenTimeTable,
+            )
+            CompetitionGoals.deleteAll()
+            CompetitionMembers.deleteAll()
+            Competitions.deleteAll()
             UserIntegrations.deleteAll()
             GitHubTable.deleteAll()
             ScreenTimeTable.deleteAll()
@@ -108,6 +128,9 @@ class StreakTest {
     private fun backdateGoals(userID: UUID, createdAt: Long = dayStart(-30)) = transaction {
         Goals.update({ Goals.userID eq userID }) { it[Goals.createdAt] = createdAt }
     }
+
+    /** [this] personal goals as [currentStreak] counts them, each from when it was made. */
+    private fun List<Goal>.counted() = map { StreakGoal(it, it.createdAt) }
 
     /** Connect screen time for [userID], as the app's first import does. */
     private fun connectScreenTime(userID: UUID) = transaction {
@@ -303,7 +326,7 @@ class StreakTest {
         for (offset in 0 downTo -9) seedGithub(user, offset, 1)
         // Made partway through day -2: that day counts, nothing before it does.
         val goal = Goal(user, "github", "commits", GoalPeriod.DAILY, 1, dayStart(-2) + 3_600_000)
-        assertEquals(3, currentStreak(user, listOf(goal), now))
+        assertEquals(3, currentStreak(user, listOf(goal).counted(), now))
     }
 
     @Test
@@ -311,9 +334,9 @@ class StreakTest {
         val user = newUser()
         for (offset in -1 downTo -5) seedGithub(user, offset, 1)
         val goal = Goal(user, "github", "commits", GoalPeriod.DAILY, 1, now)
-        assertEquals(0, currentStreak(user, listOf(goal), now))
+        assertEquals(0, currentStreak(user, listOf(goal).counted(), now))
         seedGithub(user, 0, 1)
-        assertEquals(1, currentStreak(user, listOf(goal), now))
+        assertEquals(1, currentStreak(user, listOf(goal).counted(), now))
     }
 
     @Test
@@ -327,7 +350,7 @@ class StreakTest {
                 // Made yesterday; it would miss every day before that, having no problems solved.
                 Goal(user, "leetcode", "easy", GoalPeriod.DAILY, 1, dayStart(-1)),
             )
-        assertEquals(6, currentStreak(user, goals, now))
+        assertEquals(6, currentStreak(user, goals.counted(), now))
     }
 
     // --- streakFor: required days ---
@@ -406,6 +429,48 @@ class StreakTest {
         val goals = listOf(dailyCommitGoal(user), weeklyEasyGoal(user, target = 5))
         // current week days (0,-1,-2) pass; -3 enters the failed previous week -> stop at 3
         assertEquals(3, streakFor(user, goals, now))
+    }
+
+    // --- competition goals ---
+
+    @Test
+    fun `the streak counts competition goals from when the user joined`() = runBlocking {
+        val owner = newUser()
+        val user = newUser()
+        val competition = createCompetition(owner, "Test")
+        upsertCompetitionGoal(competition.id, "leetcode", "easy", GoalPeriod.DAILY, 1)
+        transaction {
+            CompetitionGoals.update({ CompetitionGoals.competitionID eq competition.id }) {
+                it[CompetitionGoals.createdAt] = dayStart(-30)
+            }
+        }
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1)
+        backdateGoals(user)
+        for (offset in 0 downTo -9) seedGithub(user, offset, 1)
+        // LeetCode only from day -2 on: before then the competition goal would have missed.
+        for (offset in 0 downTo -2) seedLeetEasy(user, offset, 1)
+        assertEquals(10, currentStreak(user, now))
+
+        // Joined on day -2, so the competition goal counts from then and the run holds.
+        joinCompetition(user, competition.id)
+        transaction {
+            CompetitionMembers.update({ CompetitionMembers.userID eq user }) {
+                it[CompetitionMembers.joinedAt] = dayStart(-2)
+            }
+        }
+        assertEquals(10, currentStreak(user, now))
+        assertEquals(
+            StreakDayGoal("leetcode", "easy", GoalPeriod.DAILY, 1, 1, true, "Test"),
+            streakDays(user, days = 1, now = now).single().goals.single { it.competition != null },
+        )
+
+        // Had they joined on day -4, the competition goal misses day -3 and the run ends there.
+        transaction {
+            CompetitionMembers.update({ CompetitionMembers.userID eq user }) {
+                it[CompetitionMembers.joinedAt] = dayStart(-4)
+            }
+        }
+        assertEquals(3, currentStreak(user, now))
     }
 
     // --- streakHistory ---
