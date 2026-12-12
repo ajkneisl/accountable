@@ -29,7 +29,7 @@ import {
 } from "../dashboard/types"
 import { workoutLabel } from "../integration/components/WorkoutCard"
 import { openComments } from "./comments"
-import { CommentText } from "./mentions"
+import { CommentText, MentionText } from "./mentions"
 import { reportUpdate, showOthersStatusMenu, showStatusMenu } from "./status"
 import { StatusPhotos } from "./StatusPhotos"
 import {
@@ -346,7 +346,10 @@ export function FeedCard({
                     <>
                         {status.text.length > 0 && (
                             <Text className="text-[16px] leading-[22px] text-ink">
-                                {status.text}
+                                <MentionText
+                                    text={status.text}
+                                    mentions={post.mentions}
+                                />
                             </Text>
                         )}
                         <StatusPhotos

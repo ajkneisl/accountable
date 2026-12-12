@@ -90,7 +90,41 @@ private val POST_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
         req.competitionID?.let {
             runCatching { UUID.fromString(it) }.getOrNull() ?: Error.notFound("competition")
         }
-    call.respond(HttpStatusCode.Created, postStatus(call.userID(), req.text, competitionID, photos))
+    val userID = call.userID()
+    val posted = postStatus(userID, req.text, competitionID, photos)
+    notifyMentioned(userID, posted)
+    call.respond(HttpStatusCode.Created, posted)
+}
+
+/**
+ * GET /api/feed/mentionable?competitionID={id} — who the viewer may @ in an update to that
+ * competition, or without one, to their own feed.
+ */
+private val STATUS_MENTIONABLE_ROUTE: suspend RoutingContext.() -> Unit = {
+    val competitionID =
+        call.request.queryParameters["competitionID"]?.let {
+            runCatching { UUID.fromString(it) }.getOrNull() ?: Error.notFound("competition")
+        }
+    call.respond(statusMentionableFor(call.userID(), competitionID))
+}
+
+/** Tell everyone a new update mentions, unless they've opted out. A failed push doesn't fail it. */
+private fun RoutingContext.notifyMentioned(authorID: UUID, posted: FeedPostView) {
+    val detail = posted.detail as? StatusDetail ?: return
+    val recipients = posted.mentions.map { UUID.fromString(it.userID) }.toSet() - authorID
+    if (recipients.isEmpty()) return
+    val author = posted.actor.username
+    val where = posted.competition?.let { " in ${it.name}" } ?: ""
+    val body = if (detail.text.isNotEmpty()) quoted(detail.text) else "Shared ${detail.summary()}"
+    call.application.launch {
+        val from = findUserByID(authorID)?.let { PushPerson(it.id.toString(), avatarUrl(it)) }
+        recipients.forEach { recipient ->
+            sendNow(recipient, NotificationKind.FEED_MENTIONS) {
+                // No path, as with comments: older versions don't have the update's screen.
+                Push(title = "$author mentioned you$where", body = body, thread = "feed-mentions", from = from)
+            }
+        }
+    }
 }
 
 /** DELETE /api/feed/{id} — delete one of your own written updates. */
@@ -293,6 +327,7 @@ fun Route.feedRoutes() {
         route("/feed") {
             get("", FEED_ROUTE)
             post("", POST_STATUS_ROUTE)
+            get("/mentionable", STATUS_MENTIONABLE_ROUTE)
             delete("/{id}", DELETE_STATUS_ROUTE)
             put("/{id}/like", LIKE_ROUTE)
             delete("/{id}/like", UNLIKE_ROUTE)

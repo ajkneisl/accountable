@@ -2,7 +2,9 @@ package features.feed
 
 import api.Error
 import api.suspendTransaction
+import api.toEntity
 import features.competition.competitionsFor
+import features.competition.membersOf
 import io.ktor.util.logging.KtorSimpleLogger
 import java.time.Instant
 import java.util.UUID
@@ -16,8 +18,12 @@ import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import user.ImageKind
 import user.Images
+import user.User
+import user.Users
+import user.displayColor
 import user.photoJpeg
 import user.zoneOf
 
@@ -50,9 +56,34 @@ fun normalizeStatus(text: String, hasPhotos: Boolean = false): String {
 }
 
 /**
+ * Who [author] may mention in an update to [competitionID], which they must be in: its other
+ * members. With none, to their own feed: everyone they share a competition with. Either way, who
+ * will see it.
+ */
+private suspend fun statusMentionable(author: UUID, competitionID: UUID?): List<User> {
+    val ids =
+        if (competitionID == null) seenBy(author) - author
+        else {
+            if (competitionsFor(author).none { it.id == competitionID }) Error.notFound("competition")
+            membersOf(competitionID).map { it.userID }.toSet() - author
+        }
+    if (ids.isEmpty()) return emptyList()
+    return suspendTransaction { Users.selectAll().where { Users.id inList ids }.map { it.toEntity<User>() } }
+}
+
+/** Who [author] may mention in an update to [competitionID] (or their own feed), by name. */
+suspend fun statusMentionableFor(author: UUID, competitionID: UUID?): MentionableResponse =
+    MentionableResponse(
+        statusMentionable(author, competitionID)
+            .sortedBy { it.username.lowercase() }
+            .map { FeedActor(it.id.toString(), it.username, it.displayColor, it.avatarVersion) }
+    )
+
+/**
  * Post an update from [author] of [text] and [photos] (as uploaded; each is checked and stored
  * through [photoJpeg]): to [competitionID], which they must be in, or with none, to their own feed.
- * Returns the card as they see it.
+ * Each `@username` in [text] names someone who'll see it, up to [MAX_MENTIONS]; any other is left as
+ * text. Returns the card as they see it, whose [FeedPostView.mentions] are everyone it names.
  */
 suspend fun postStatus(
     author: UUID,
@@ -71,6 +102,13 @@ suspend fun postStatus(
     val photoIDs = jpegs.map { UUID.randomUUID() }
     val id = UUID.randomUUID()
     val day = Instant.ofEpochMilli(now).atZone(zoneOf(author)).toLocalDate()
+    val handles = mentionedHandles(body)
+    val mentioned =
+        if (handles.isEmpty()) emptyList()
+        else {
+            val byName = statusMentionable(author, competitionID).associateBy { it.username.lowercase() }
+            handles.mapNotNull { byName[it] }.take(MAX_MENTIONS)
+        }
     try {
         withContext(Dispatchers.IO) {
             photoIDs.zip(jpegs).forEach { (photoID, jpeg) -> Images.storage.put(ImageKind.POST, photoID, jpeg) }
@@ -90,6 +128,12 @@ suspend fun postStatus(
                 it[FeedPosts.createdAt] = now
                 it[FeedPosts.lastActivityAt] = now
                 it[FeedPosts.competitionID] = competitionID
+            }
+            for (person in mentioned) {
+                FeedPostMentions.insert {
+                    it[FeedPostMentions.postID] = id
+                    it[FeedPostMentions.userID] = person.id
+                }
             }
         }
     } catch (e: Throwable) {

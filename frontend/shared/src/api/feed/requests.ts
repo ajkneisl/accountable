@@ -160,6 +160,11 @@ export interface FeedPost {
         icon?: string | null
         pictureVersion?: number | null
     } | null
+    /**
+     * Who a written update's `@username`s name, of those the user can see;
+     * absent from older servers. Any other `@` in the text is just text.
+     */
+    mentions?: FeedPost["actor"][]
 }
 
 export interface FeedResponse {
@@ -209,6 +214,23 @@ export function postStatus(
     form.append("status", JSON.stringify(status))
     for (const photo of photos) form.append("photo", photo as Blob)
     return request(config, "POST", "/feed", form, { auth: true })
+}
+
+/**
+ * GET /api/feed/mentionable — who the user may @ in an update to
+ * [competitionID]: its other members. Without one, to their own feed:
+ * everyone they share a competition with.
+ */
+export function getStatusMentionable(
+    config: ApiConfig,
+    competitionID?: string | null
+): Promise<MentionableResponse> {
+    const query = competitionID
+        ? `?competitionID=${encodeURIComponent(competitionID)}`
+        : ""
+    return request(config, "GET", `/feed/mentionable${query}`, undefined, {
+        auth: true
+    })
 }
 
 /** The URL of a photo on a written update. Each has its own ID, so it's cached for good. */

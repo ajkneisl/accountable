@@ -113,11 +113,12 @@ const NOTIFICATIONS: { kind: NotificationKind; label: string }[] = [
     { kind: "STREAK_RISK", label: "Streak reminder" },
     { kind: "WORKOUT_PROGRESS", label: "Goal progress after a workout" },
     { kind: "STEPS_CLOSE", label: "Almost at your step goal" },
+    { kind: "SCREEN_TIME_CLOSE", label: "Running out of screen time" },
     { kind: "COMPETITION_STANDINGS", label: "Competition standings" },
     { kind: "COMPETITION_RECAP", label: "Competition recap" },
     { kind: "FEED_LIKES", label: "Likes on your updates" },
     { kind: "FEED_COMMENTS", label: "Comments on your updates" },
-    { kind: "FEED_MENTIONS", label: "Mentions in comments" }
+    { kind: "FEED_MENTIONS", label: "Mentions" }
 ]
 
 const APPEARANCES: { choice: AppearanceChoice; label: string }[] = [

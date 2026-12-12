@@ -390,7 +390,15 @@ export interface ImportedScreenTimeDay {
 export function importScreenTime(
     config: ApiConfig,
     days: ImportedScreenTimeDay[]
-): Promise<{ imported: number }> {
+): Promise<{
+    imported: number
+    /**
+     * Today's total from which the phone should report more use straight
+     * away, so a nearly-used-up limit is warned about in time; null for no
+     * hurry, absent from older servers.
+     */
+    urgentFromMinutes?: number | null
+}> {
     return request(
         config,
         "POST",

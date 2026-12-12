@@ -39,6 +39,8 @@ import notifications.NotificationOptOuts
 import notifications.NotificationSends
 import notifications.competitionStandings
 import notifications.stepsClose
+import notifications.screenTimeClose
+import notifications.screenTimeUrgentFrom
 import notifications.workoutProgress
 import notifications.NotificationWorker
 import notifications.PushDevices
@@ -425,5 +427,77 @@ class NotificationTest {
         assertEquals("1,000 more steps to reach 10,000 today.", stepsClose(user, now + MS_PER_DAY)!!.body)
         seedSteps(user, 1, 10_500)
         assertNull(stepsClose(user, now + MS_PER_DAY))
+    }
+
+    /** Record [minutes] of screen time on the day [offset] days from today. */
+    private fun seedScreenTime(userID: UUID, offset: Int, minutes: Long) = transaction {
+        ScreenTimeTable.upsert {
+            it[ScreenTimeTable.userID] = userID
+            it[date] = today + offset * MS_PER_DAY
+            it[ScreenTimeTable.minutes] = minutes
+        }
+    }
+
+    @Test
+    fun `screen time close warns once a day as a daily limit runs out`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "screen_time", "minutes", GoalPeriod.DAILY, 120)
+
+        seedScreenTime(user, 0, 80)
+        assertNull(screenTimeClose(user, now))
+        // The phone should post straight away from 90 minutes, when 30 are left.
+        assertEquals(90L, screenTimeUrgentFrom(user, now))
+
+        seedScreenTime(user, 0, 95)
+        assertEquals(
+            "25m left of your 2h daily limit. Put the phone down to keep the goal.",
+            screenTimeClose(user, now)!!.body,
+        )
+        // Once warned, there's no hurry, and no second warning.
+        assertNull(screenTimeUrgentFrom(user, now))
+        seedScreenTime(user, 0, 110)
+        assertNull(screenTimeClose(user, now))
+
+        // Over the limit, it's lost: nothing to warn about.
+        seedScreenTime(user, 1, 130)
+        assertNull(screenTimeClose(user, now + MS_PER_DAY))
+        assertNull(screenTimeUrgentFrom(user, now + MS_PER_DAY))
+
+        // The next day starts over.
+        seedScreenTime(user, 2, 100)
+        assertEquals(
+            "20m left of your 2h daily limit. Put the phone down to keep the goal.",
+            screenTimeClose(user, now + 2 * MS_PER_DAY)!!.body,
+        )
+    }
+
+    @Test
+    fun `screen time close counts a weekly competition limit's other days`() = runBlocking {
+        val user = newUser()
+        val competition = createCompetition(user, "Offline")
+        upsertCompetitionGoal(competition.id, "screen_time", "minutes", GoalPeriod.WEEKLY, 600)
+        // Monday and Tuesday this week.
+        seedScreenTime(user, -2, 200)
+        seedScreenTime(user, -1, 200)
+        seedScreenTime(user, 0, 100)
+
+        assertNull(screenTimeClose(user, now))
+        // 400 already spent, so close (60 left) comes at 140 minutes today.
+        assertEquals(140L, screenTimeUrgentFrom(user, now))
+
+        seedScreenTime(user, 0, 150)
+        val push = screenTimeClose(user, now)!!
+        assertEquals("50m left of your 10h weekly limit in Offline. Put the phone down to keep the goal.", push.body)
+        assertEquals("/competition/${competition.id}", push.path)
+    }
+
+    @Test
+    fun `screen time warnings switched off ask the phone for no hurry`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "screen_time", "minutes", GoalPeriod.DAILY, 120)
+        seedScreenTime(user, 0, 10)
+        assertEquals(90L, screenTimeUrgentFrom(user, now))
+        setEnabled(user, mapOf(NotificationKind.SCREEN_TIME_CLOSE to false))
+        assertNull(screenTimeUrgentFrom(user, now))
     }
 }

@@ -27,12 +27,15 @@ import features.habits.isDueOn
 import features.habits.habitsFor
 import features.streak.currentStreak
 import integrations.ImportedWorkout
+import integrations.ScreenTimeTable
 import integrations.api.startOfDay
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToLong
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.selectAll
 import user.zoneOf
 
 // What each scheduled notification says. Pace and standings follow the app's rules
@@ -45,6 +48,14 @@ private const val MIN_STREAK = 2
 /** A daily step goal counts as nearly met from this share of its target; a weekly one from more. */
 private const val DAILY_CLOSE_PERCENT = 80
 private const val WEEKLY_CLOSE_PERCENT = 90
+
+/**
+ * A daily screen time limit counts as nearly used up with this many minutes or fewer left; a weekly
+ * one with this many. The phone reports use every 15 minutes, so a warning comes with between this
+ * and 15 minutes fewer left.
+ */
+private const val SCREEN_TIME_DAILY_CLOSE_MINUTES = 30L
+private const val SCREEN_TIME_WEEKLY_CLOSE_MINUTES = 60L
 
 /** Most items a notification lists before summing up the rest. */
 private const val MAX_LISTED = 3
@@ -255,6 +266,102 @@ suspend fun stepsClose(userID: UUID, now: Long): Push? {
         return Push("Almost at your step goal", body, path = "/goals", thread = "steps-close")
     }
     return null
+}
+
+/** A screen time limit of [userID]'s, their own or from [competition], and what it's at now. */
+private class ScreenTimeLimit(
+    val goal: GoalDefinition,
+    val competition: Competition?,
+    /** Minutes used in the limit's current day or week. */
+    val used: Long,
+    val periodStart: Long,
+) {
+    val topic = "screen-time-close:${competition?.id ?: "me"}:${goal.period}"
+    val margin =
+        if (goal.period == GoalPeriod.DAILY) SCREEN_TIME_DAILY_CLOSE_MINUTES else SCREEN_TIME_WEEKLY_CLOSE_MINUTES
+    val left = goal.target - used
+}
+
+/**
+ * [userID]'s screen time limits that count today, their own first: a daily one only on its
+ * required days.
+ */
+private suspend fun screenTimeLimits(userID: UUID, now: Long): List<ScreenTimeLimit> {
+    val zone = zoneOf(userID)
+    val today = Instant.ofEpochMilli(now).atZone(zone).dayOfWeek
+    val goals =
+        goalsFor(userID).map { it to null } +
+            competitionsFor(userID).flatMap { c -> goalsForCompetition(c.id).map { it to c } }
+    return goals
+        .filter { (goal, _) ->
+            goal.integration == "screen_time" &&
+                goal.direction == GoalDirection.AT_MOST &&
+                goal.isRequiredOn(today)
+        }
+        .map { (goal, competition) ->
+            ScreenTimeLimit(
+                goal,
+                competition,
+                progressFor(userID, goal, now),
+                currentWindow(goal.period, now, zone).first,
+            )
+        }
+}
+
+/** "1h 5m", "45m". */
+private fun minutesLabel(minutes: Long) =
+    if (minutes >= 60) "${minutes / 60}h${if (minutes % 60 > 0) " ${minutes % 60}m" else ""}"
+    else "${minutes}m"
+
+/**
+ * A warning that one of [userID]'s screen time limits is nearly used up, or null if none is, or
+ * it's already gone out for that limit's current day or week. Meant for while they're on their
+ * phone: it's sent as the phone reports more use.
+ */
+suspend fun screenTimeClose(userID: UUID, now: Long): Push? {
+    for (limit in screenTimeLimits(userID, now)) {
+        if (limit.left <= 0 || limit.left > limit.margin) continue
+        if (!claimSend(userID, limit.topic, limit.periodStart)) continue
+
+        val daily = limit.goal.period == GoalPeriod.DAILY
+        val body =
+            "${minutesLabel(limit.left)} left of your ${minutesLabel(limit.goal.target)} " +
+                "${if (daily) "daily" else "weekly"} limit" +
+                (limit.competition?.let { " in ${it.name}" } ?: "") +
+                ". Put the phone down to keep the goal."
+        return Push(
+            "Screen time almost up",
+            body,
+            path = limit.competition?.let { "/competition/${it.id}" } ?: "/goals",
+            thread = "screen-time-close",
+        )
+    }
+    return null
+}
+
+/**
+ * How many minutes of screen time today, as the phone counts it, until a limit not yet warned about
+ * is nearly used up: from there the phone should report every bit more use straight away, rather
+ * than every half hour, so the warning comes in time. Null if there's no such limit, or [userID]
+ * has these warnings off.
+ */
+suspend fun screenTimeUrgentFrom(userID: UUID, now: Long): Long? {
+    if (NotificationKind.SCREEN_TIME_CLOSE in optOutsFor(userID)) return null
+    val limits =
+        screenTimeLimits(userID, now).filter {
+            it.left > 0 && !alreadySent(userID, it.topic, it.periodStart)
+        }
+    if (limits.isEmpty()) return null
+    val dayStart = startOfDay(now, zoneOf(userID))
+    val today =
+        api.suspendTransaction {
+            ScreenTimeTable.selectAll()
+                .where { (ScreenTimeTable.userID eq userID) and (ScreenTimeTable.date eq dayStart) }
+                .firstOrNull()
+                ?.get(ScreenTimeTable.minutes)
+        } ?: 0L
+    // A weekly limit's other days are already spent, so less of today is left before it's close.
+    return limits.minOf { (it.goal.target - it.margin - (it.used - today)).coerceAtLeast(0) }
 }
 
 private fun competitionPush(competition: Competition, body: String) =

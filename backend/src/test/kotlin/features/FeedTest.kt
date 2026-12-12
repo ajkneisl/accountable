@@ -20,6 +20,7 @@ import features.feed.FeedCommentLikes
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
+import features.feed.FeedPostMentions
 import features.feed.FeedPostView
 import features.feed.FeedPosts
 import features.feed.GitHubDetail
@@ -28,6 +29,7 @@ import features.feed.StatusDetail
 import features.feed.WorkoutDetail
 import features.feed.deleteStatus
 import features.feed.postStatus
+import features.feed.statusMentionableFor
 import features.feed.deleteWorkoutPost
 import features.feed.feedFor
 import features.feed.likePost
@@ -172,6 +174,7 @@ class FeedTest {
                 AppleHealthImports,
                 FeedPosts,
                 FeedPostGoals,
+                FeedPostMentions,
                 FeedLikes,
                 FeedComments,
                 FeedCommentMentions,
@@ -184,6 +187,7 @@ class FeedTest {
             FeedComments.deleteAll()
             FeedLikes.deleteAll()
             FeedPostGoals.deleteAll()
+            FeedPostMentions.deleteAll()
             FeedPosts.deleteAll()
             AppleHealthImports.deleteAll()
             AppleFitnessWorkouts.deleteAll()
@@ -1351,6 +1355,39 @@ class FeedTest {
         assertFailsWith<Error> { postStatus(author, "x".repeat(501), null) }
         assertTrue(posts(owner).isEmpty())
     }
+
+    @Test
+    fun `an update to a competition can mention its members, and only them`() = runBlocking {
+        val (author, member, competition) = pair()
+        val outsider = newUser()
+        val elsewhere = createCompetition(outsider, "Elsewhere").id
+        joinCompetition(author, elsewhere)
+        Thread.sleep(5)
+        val memberName = findUserByIDForTest(member)
+        val outsiderName = findUserByIDForTest(outsider)
+
+        // Who can be picked depends on where it's going.
+        assertEquals(
+            listOf(memberName),
+            statusMentionableFor(author, competition).people.map { it.username },
+        )
+        assertEquals(
+            setOf(memberName, outsiderName),
+            statusMentionableFor(author, null).people.map { it.username }.toSet(),
+        )
+        assertFailsWith<Error> { statusMentionableFor(outsider, competition) }
+
+        val posted = postStatus(author, "Nice run @$outsiderName and @${memberName.uppercase()}!", competition)
+        // The outsider won't see it, so they're just text.
+        assertEquals(listOf(memberName), posted.mentions.map { it.username })
+        assertEquals(listOf(memberName), posts(member).single().mentions.map { it.username })
+
+        // To their own feed, both can be named, in the order written.
+        val open = postStatus(author, "@$outsiderName @$memberName thanks", null)
+        assertEquals(listOf(outsiderName, memberName), open.mentions.map { it.username })
+    }
+
+    private fun findUserByIDForTest(id: UUID): String = user.findUserByID(id)!!.username
 
     @Test
     fun `an update can be just photos, which go when it does`() = runBlocking {

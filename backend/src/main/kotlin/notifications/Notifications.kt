@@ -45,8 +45,14 @@ enum class NotificationKind {
     /** As it happens: someone commented on the user's card, or on one they commented on. */
     FEED_COMMENTS,
 
-    /** As it happens: someone mentioned the user in a comment. */
+    /** As it happens: someone mentioned the user in a comment or an update. */
     FEED_MENTIONS,
+
+    /**
+     * As it happens, while the phone is in use: a screen time limit is nearly used up. Once per
+     * limit per day (a weekly limit: per week).
+     */
+    SCREEN_TIME_CLOSE,
 }
 
 /** Which push service a device's token belongs to. */
@@ -204,6 +210,14 @@ suspend fun claimSend(userID: UUID, topic: String, periodStart: Long): Boolean =
         it[NotificationSends.periodStart] = periodStart
     }
     true
+}
+
+/** Whether [topic] has already gone out to [userID] for the window starting at [periodStart]. */
+suspend fun alreadySent(userID: UUID, topic: String, periodStart: Long): Boolean = suspendTransaction {
+    NotificationSends.selectAll()
+        .where { (NotificationSends.userID eq userID) and (NotificationSends.topic eq topic) }
+        .firstOrNull()
+        ?.get(NotificationSends.periodStart) == periodStart
 }
 
 /**

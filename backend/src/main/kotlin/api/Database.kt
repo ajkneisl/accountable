@@ -15,6 +15,7 @@ import features.feed.FeedCommentMentions
 import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPostGoals
+import features.feed.FeedPostMentions
 import features.feed.FeedPosts
 import features.feedback.Feedback
 import features.moderation.UserReports
@@ -92,6 +93,7 @@ fun initDb() {
             *IntegrationTables.all.toTypedArray(),
             FeedPosts,
             FeedPostGoals,
+            FeedPostMentions,
             FeedLikes,
             FeedComments,
             FeedCommentMentions,

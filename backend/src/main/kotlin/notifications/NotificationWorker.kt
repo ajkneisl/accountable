@@ -84,7 +84,8 @@ object NotificationWorker {
                 NotificationKind.FEED_COMMENTS,
                 NotificationKind.FEED_MENTIONS,
                 NotificationKind.WORKOUT_PROGRESS,
-                NotificationKind.STEPS_CLOSE -> emptyList()
+                NotificationKind.STEPS_CLOSE,
+                NotificationKind.SCREEN_TIME_CLOSE -> emptyList()
             }
         }
     }

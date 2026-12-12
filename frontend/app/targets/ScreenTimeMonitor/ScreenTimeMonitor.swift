@@ -6,7 +6,10 @@
 //
 // It also posts the totals to the backend itself, at most every
 // POST_INTERVAL, since this extension is the only thing iOS reliably runs as
-// screen time accrues; the app may not be woken for hours. It can't sign in, so
+// screen time accrues; the app may not be woken for hours. Each post's answer
+// may name a total for today past which a screen time limit is nearly used up;
+// from there it posts at every threshold, so the backend can warn about the
+// limit while the phone is still in use. It can't sign in, so
 // the app leaves the API URL and a token that only imports screen time in the
 // App Group (see setSession in BeaccScreenTimeModule). The app still posts
 // everything recorded whenever it runs, which covers whatever this missed.
@@ -29,6 +32,12 @@ private let TOKEN_KEY = "screenTime.token"
 /** Seconds epoch of this extension's last successful post, and of its last try. */
 private let LAST_POST_KEY = "screenTime.lastPostAt"
 private let LAST_ATTEMPT_KEY = "screenTime.lastAttemptAt"
+/**
+ * Today's total (minutes) from which to post at every threshold, and the local
+ * day it's for. Set from the backend's answer to a post, or by the app's sync.
+ */
+private let URGENT_FROM_KEY = "screenTime.urgentFrom"
+private let URGENT_DAY_KEY = "screenTime.urgentDay"
 
 /** Post to the backend no more often than this. */
 private let POST_INTERVAL: TimeInterval = 30 * 60
@@ -71,8 +80,38 @@ class ScreenTimeMonitor: DeviceActivityMonitor {
     else { return }
     guard let day = dayOf(threshold: minutes, at: Date()) else { return }
     record(minutes: minutes, on: day)
-    // Yesterday's total just changed after midnight's post called it final.
-    post(force: !Calendar.current.isDateInToday(day))
+    // Yesterday's total just changed after midnight's post called it final;
+    // or a limit is nearly used up, and the warning can't wait half an hour.
+    let today = Calendar.current.isDateInToday(day)
+    post(force: !today || isUrgent(minutes: minutes))
+  }
+
+  /** Whether today's [minutes] are past where the backend asked for every threshold. */
+  private func isUrgent(minutes: Int) -> Bool {
+    guard let defaults = UserDefaults(suiteName: GROUP_ID),
+      defaults.string(forKey: URGENT_DAY_KEY) == dayKey(Date()),
+      let from = defaults.object(forKey: URGENT_FROM_KEY) as? Int
+    else { return false }
+    return minutes >= from
+  }
+
+  /**
+   * Keep the backend's `urgentFromMinutes` from a post's answer [data] for
+   * today, or forget it if the answer has none. An answer without the field at
+   * all (an older backend) changes nothing.
+   */
+  private func keepUrgentFrom(_ data: Data?, in defaults: UserDefaults) {
+    guard let data,
+      let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      body.keys.contains("urgentFromMinutes")
+    else { return }
+    if let from = body["urgentFromMinutes"] as? Int {
+      defaults.set(from, forKey: URGENT_FROM_KEY)
+      defaults.set(dayKey(Date()), forKey: URGENT_DAY_KEY)
+    } else {
+      defaults.removeObject(forKey: URGENT_FROM_KEY)
+      defaults.removeObject(forKey: URGENT_DAY_KEY)
+    }
   }
 
   /**
@@ -122,9 +161,10 @@ class ScreenTimeMonitor: DeviceActivityMonitor {
 
     let session = URLSession(configuration: .ephemeral)
     let done = DispatchSemaphore(value: 0)
-    session.dataTask(with: request) { _, response, _ in
+    session.dataTask(with: request) { data, response, _ in
       if let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) {
         defaults.set(seconds, forKey: LAST_POST_KEY)
+        self.keepUrgentFrom(data, in: defaults)
       }
       done.signal()
     }.resume()

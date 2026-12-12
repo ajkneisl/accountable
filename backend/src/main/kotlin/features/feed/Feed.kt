@@ -123,6 +123,18 @@ object FeedPostGoals : Table("feed_post_goals") {
 }
 
 /**
+ * Who a written update mentions, by `@username` in its text: kept by ID, as with
+ * [FeedCommentMentions], so a mention still points at the same person after they change their
+ * name. It goes with the update or the person.
+ */
+object FeedPostMentions : Table("feed_post_mentions") {
+    val postID = uuid("post_id").references(FeedPosts.id, onDelete = ReferenceOption.CASCADE)
+    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+
+    override val primaryKey = PrimaryKey(postID, userID)
+}
+
+/**
  * A heart on a card. Unliking clears [active] rather than deleting the row, so that liking again
  * can tell it isn't the first time and doesn't send another push.
  */
@@ -323,6 +335,11 @@ data class FeedPostView(
      * the author's own feed, for any other card, and when [viewer] has since left it.
      */
     val competition: FeedCompetition? = null,
+    /**
+     * Who a written update's `@username`s name, of those [viewer] can see, in the order they
+     * appear; anyone else named in it is just text.
+     */
+    val mentions: List<FeedActor> = emptyList(),
 )
 
 /** A page of the feed. Pass [nextCursor] as `before` for the next; null means that's everything. */
@@ -490,10 +507,17 @@ suspend fun feedFor(
                 .toList()
         val page = rows.take(limit)
         val ids = page.map { it[FeedPosts.id] }
+        val mentions =
+            FeedPostMentions.selectAll()
+                .where { FeedPostMentions.postID inList ids }
+                .groupBy({ it[FeedPostMentions.postID] }) { it[FeedPostMentions.userID] }
 
         val users =
             Users.selectAll()
-                .where { Users.id inList page.map { it[FeedPosts.actorID] }.distinct() }
+                .where {
+                    Users.id inList
+                        (page.map { it[FeedPosts.actorID] } + mentions.values.flatten()).distinct()
+                }
                 .map { it.toEntity<User>() }
                 .associateBy { it.id }
         val chips =
@@ -569,6 +593,16 @@ suspend fun feedFor(
                                     FeedCompetition(it.id.toString(), it.name, it.icon, it.pictureVersion)
                                 }
                             },
+                        mentions =
+                            mentions[id].orEmpty()
+                                // As with comments, someone the viewer can't see stays plain text.
+                                .filter { it in seen || it == actor.id }
+                                .mapNotNull { users[it] }
+                                .map { FeedActor(it.id.toString(), it.username, it.displayColor, it.avatarVersion) }
+                                .sortedBy {
+                                    mentionedHandles((detail as? StatusDetail)?.text.orEmpty())
+                                        .indexOf(it.username.lowercase())
+                                },
                     )
                 },
             nextCursor =

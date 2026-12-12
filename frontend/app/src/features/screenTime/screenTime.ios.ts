@@ -28,6 +28,8 @@ interface BeaccScreenTime {
     readDays(): { date: string; minutes: number }[]
     lastEventAt(): number | null
     setSession(apiUrl: string, token: string | null): void
+    /** Absent from builds made before it. */
+    setUrgentFrom?(minutes: number | null): void
     clear(): void
 }
 
@@ -142,11 +144,15 @@ export async function syncScreenTime(api: ApiConfig): Promise<number> {
         .filter(({ day }) => day <= now + 86_400_000)
     let changed = 0
     for (let i = 0; i < days.length; i += IMPORT_PAGE) {
-        const { imported } = await importScreenTime(
+        const { imported, urgentFromMinutes } = await importScreenTime(
             api,
             days.slice(i, i + IMPORT_PAGE)
         )
         changed += imported
+        // Where the extension should start posting at every threshold, so a
+        // nearly-used-up limit is warned about in time. Absent from older backends.
+        if (urgentFromMinutes !== undefined)
+            native.setUrgentFrom?.(urgentFromMinutes)
     }
     return changed
 }

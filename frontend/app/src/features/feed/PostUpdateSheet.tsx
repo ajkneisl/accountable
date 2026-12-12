@@ -1,8 +1,8 @@
 // Writing an update for the feed, from home: what to say, any photos, and
 // who it's for. Your own feed reaches everyone you share a competition with; a
-// competition reaches only its members.
+// competition reaches only its members. Typing @ offers whoever it reaches.
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Image, Pressable, Text, TextInput, View } from "react-native"
 import {
     ApiError,
@@ -10,6 +10,8 @@ import {
     type FeedPost,
     MAX_STATUS,
     MAX_STATUS_PHOTOS,
+    type MentionableResponse,
+    getStatusMentionable,
     postStatus,
     useApi
 } from "@shared/index"
@@ -20,6 +22,12 @@ import { Sheet, SheetField } from "../../ui/Sheet"
 import { ErrorList, Spinner } from "../../ui/primitives"
 import { jpegUpload, pickLibraryPhotos, pickProofPhoto } from "../common/photo"
 import { CompetitionIcon } from "../competition/components/CompetitionIcon"
+import {
+    insertMention,
+    MentionSuggestions,
+    mentionAt,
+    suggestionsFor
+} from "./mentions"
 
 /** The counter shows once this close to the limit. */
 const COUNT_FROM = MAX_STATUS - 100
@@ -46,6 +54,43 @@ export function PostUpdateSheet({
     const [busy, setBusy] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
     const room = MAX_STATUS_PHOTOS - photos.length
+    const [people, setPeople] = useState<MentionableResponse["people"]>([])
+    const [selection, setSelection] = useState({ start: 0, end: 0 })
+    // Where the cursor goes after picking someone, for the one render that
+    // puts it there.
+    const [placeCursor, setPlaceCursor] = useState<
+        { start: number; end: number } | undefined
+    >()
+
+    // Who could be mentioned: whoever it's going to. Without them, an @ is
+    // just typed as text.
+    useEffect(() => {
+        let live = true
+        setPeople([])
+        getStatusMentionable(api, audience)
+            .then((res) => live && setPeople(res.people))
+            .catch(() => {})
+        return () => {
+            live = false
+        }
+    }, [api, audience])
+
+    const mention =
+        selection.start === selection.end
+            ? mentionAt(text, selection.start)
+            : null
+    const suggestions = mention
+        ? suggestionsFor(people, mention.query).slice(0, 8)
+        : []
+
+    function pickMention(username: string) {
+        if (!mention) return
+        const next = insertMention(text, mention, username)
+        const cursor = { start: next.cursor, end: next.cursor }
+        setText(next.text.slice(0, MAX_STATUS))
+        setSelection(cursor)
+        setPlaceCursor(cursor)
+    }
 
     async function add(pick: () => Promise<string[]>) {
         setPicking(true)
@@ -120,12 +165,19 @@ export function PostUpdateSheet({
                 hint={
                     text.length >= COUNT_FROM
                         ? `${MAX_STATUS - text.length} characters left`
-                        : undefined
+                        : people.length > 0 && suggestions.length === 0
+                          ? "Type @ to mention someone who'll see it."
+                          : undefined
                 }
             >
                 <TextInput
                     value={text}
                     onChangeText={setText}
+                    selection={placeCursor}
+                    onSelectionChange={(e) => {
+                        setSelection(e.nativeEvent.selection)
+                        setPlaceCursor(undefined)
+                    }}
                     placeholder="A win, a setback, a plan for the week…"
                     placeholderTextColor={colors.ink3}
                     multiline
@@ -135,6 +187,10 @@ export function PostUpdateSheet({
                     accessibilityLabel="Your update"
                     style={{ minHeight: 140, fontSize: 17 }}
                     className="rounded-[14px] border border-line bg-bg-card px-4 pb-3.5 pt-3.5 text-ink"
+                />
+                <MentionSuggestions
+                    people={suggestions}
+                    onPick={(p) => pickMention(p.username)}
                 />
             </SheetField>
 

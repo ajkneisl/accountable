@@ -24,6 +24,8 @@ private let API_URL_KEY = "screenTime.apiUrl"
 private let TOKEN_KEY = "screenTime.token"
 private let LAST_POST_KEY = "screenTime.lastPostAt"
 private let LAST_ATTEMPT_KEY = "screenTime.lastAttemptAt"
+private let URGENT_FROM_KEY = "screenTime.urgentFrom"
+private let URGENT_DAY_KEY = "screenTime.urgentDay"
 private let ACTIVITY = DeviceActivityName("beacc.screenTime")
 private let EVENT_PREFIX = "minutes."
 
@@ -219,6 +221,21 @@ public class BeaccScreenTimeModule: Module {
       }
     }
 
+    /**
+     * Today's total (minutes) from which the extension should post at every
+     * threshold rather than every half hour, from the backend's answer to a
+     * sync; nil for no hurry.
+     */
+    Function("setUrgentFrom") { (minutes: Int?) in
+      if let minutes {
+        shared?.set(minutes, forKey: URGENT_FROM_KEY)
+        shared?.set(dayKey(Date()), forKey: URGENT_DAY_KEY)
+      } else {
+        shared?.removeObject(forKey: URGENT_FROM_KEY)
+        shared?.removeObject(forKey: URGENT_DAY_KEY)
+      }
+    }
+
     /** Forget the selection, recorded days and the extension's token, e.g. on sign-out. */
     Function("clear") {
       DeviceActivityCenter().stopMonitoring([ACTIVITY])
@@ -229,6 +246,8 @@ public class BeaccScreenTimeModule: Module {
       shared?.removeObject(forKey: LAST_ATTEMPT_KEY)
       shared?.removeObject(forKey: TOKEN_KEY)
       shared?.removeObject(forKey: VERSION_KEY)
+      shared?.removeObject(forKey: URGENT_FROM_KEY)
+      shared?.removeObject(forKey: URGENT_DAY_KEY)
     }
   }
 }

@@ -1,8 +1,9 @@
-// @mentions in comments: a comment's text with the people it mentions picked
-// out and tappable, and the row of people to pick from while writing one.
+// @mentions in comments and written updates: the text with the people it
+// mentions picked out and tappable, and the row of people to pick from while
+// writing one.
 //
 // A mention is `@username` in the text. The server decides who it names, and
-// only names someone who could see the comment; any other `@` stays text.
+// only names someone who could see it; any other `@` stays text.
 
 import type { ReactNode } from "react"
 import { Pressable, ScrollView, Text } from "react-native"
@@ -63,18 +64,31 @@ export function suggestionsFor(people: Person[], query: string): Person[] {
  * Nest it in a {@link Text}.
  */
 export function CommentText({ comment }: { comment: FeedComment }) {
-    const mentions = comment.mentions ?? []
-    if (mentions.length === 0) return <>{comment.text}</>
+    return <MentionText text={comment.text} mentions={comment.mentions} />
+}
+
+/**
+ * [text], each of [mentions] in it bold and opening their profile. Nest it in
+ * a {@link Text}.
+ */
+export function MentionText({
+    text,
+    mentions = []
+}: {
+    text: string
+    mentions?: Person[]
+}) {
+    if (mentions.length === 0) return <>{text}</>
     const byName = new Map(mentions.map((m) => [m.username.toLowerCase(), m]))
 
     const parts: ReactNode[] = []
     let last = 0
-    for (const match of comment.text.matchAll(MENTION)) {
+    for (const match of text.matchAll(MENTION)) {
         const person = byName.get(match[2].toLowerCase())
         if (!person) continue
         const start = match.index + match[1].length
         const end = start + 1 + match[2].length
-        parts.push(comment.text.slice(last, start))
+        parts.push(text.slice(last, start))
         parts.push(
             <Text
                 key={start}
@@ -83,12 +97,12 @@ export function CommentText({ comment }: { comment: FeedComment }) {
                 onPress={() => openProfile(person.userID)}
                 className="font-semibold text-lime-ink"
             >
-                {comment.text.slice(start, end)}
+                {text.slice(start, end)}
             </Text>
         )
         last = end
     }
-    parts.push(comment.text.slice(last))
+    parts.push(text.slice(last))
     return <>{parts}</>
 }
 
