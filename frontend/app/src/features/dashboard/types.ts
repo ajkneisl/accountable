@@ -3,10 +3,11 @@
 // TileVariant import differs.
 
 import { requiredDaysLabel, requiredDaysOf } from "@shared/index"
-import type { Goal, GoalColor } from "@shared/index"
+import type { Goal, GoalColor, WorkoutType } from "@shared/index"
 import type { TileVariant } from "../../ui/primitives"
 import { onFill, type Scheme } from "../../theme"
 import { HABIT_PALETTES } from "../habits/grid"
+import { workoutLabel } from "../integration/components/WorkoutCard"
 
 /** Stable per-integration display badge. */
 export const INTEGRATION_VISUAL: Record<
@@ -115,14 +116,19 @@ export function isLimit(integration: string, metric: string): boolean {
     return integration === "screen_time" && metric === "minutes"
 }
 
-/** Whether [value] meets [target] for this metric, honoring {@link isLimit}. */
+/**
+ * Whether [value] meets [target] for this metric, honoring {@link isLimit}.
+ * Without the integration [connected], a limit's value is a stand-in 0 that
+ * would pass it, so it's missed instead; a goal that counts up fails on 0 anyway.
+ */
 export function meetsTarget(
     goal: { integration: string; metric: string },
     value: number,
-    target: number
+    target: number,
+    connected = true
 ): boolean {
     return isLimit(goal.integration, goal.metric)
-        ? value <= target
+        ? connected && value <= target
         : value >= target
 }
 
@@ -164,21 +170,36 @@ export function goalKey(goal: {
 }
 
 /**
- * "Ship 5 commits / week" style label, with "· 30+ min" for a minimum workout
- * length and "· Mon, Wed, Fri" for a daily goal that's only due some days.
+ * The workout types a goal counts. [full] names every one ("Run, Walk and
+ * Hike"); otherwise more than two are only counted ("3 types"), to fit a title.
+ */
+export function workoutTypesLabel(types: WorkoutType[], full = false): string {
+    const names = types.map(workoutLabel)
+    if (!full && names.length > 2) return `${names.length} types`
+    if (names.length <= 1) return names.join("")
+    return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+}
+
+/**
+ * "Ship 5 commits / week" style label, with "· Weightlifting" for a goal that
+ * only counts some workout types, "· 30+ min" for a minimum workout length and
+ * "· Mon, Wed, Fri" for a daily goal that's only due some days.
  */
 export function goalTitle(
     goal: Pick<Goal, "integration" | "metric" | "period" | "target"> &
-        Partial<Pick<Goal, "minWorkoutMin" | "requiredDays">>
+        Partial<Pick<Goal, "minWorkoutMin" | "requiredDays" | "workoutTypes">>
 ): string {
     const unit = unitLabel(goal.integration, goal.metric)
     const cadence = goal.period === "DAILY" ? "day" : "week"
     const target = formatAmount(goal.integration, goal.metric, goal.target)
     const limit = isLimit(goal.integration, goal.metric) ? "≤ " : ""
+    const types = goal.workoutTypes?.length
+        ? ` · ${workoutTypesLabel(goal.workoutTypes)}`
+        : ""
     const minimum = goal.minWorkoutMin ? ` · ${goal.minWorkoutMin}+ min` : ""
     const days = requiredDaysOf(goal)
     const schedule = days.length < 7 ? ` · ${requiredDaysLabel(days)}` : ""
-    return `${limit}${target} ${unit} / ${cadence}${minimum}${schedule}`
+    return `${limit}${target} ${unit} / ${cadence}${types}${minimum}${schedule}`
 }
 
 /** Compact "Jun 3, 2:14 PM" style stamp for when an integration last refreshed. */
@@ -287,12 +308,17 @@ export function limitPaceStatus(
         : "atRisk"
 }
 
-/** [paceStatus] or [limitPaceStatus], whichever fits the goal's metric. */
+/**
+ * [paceStatus] or [limitPaceStatus], whichever fits the goal's metric. A limit
+ * without its integration connected is behind: see {@link meetsTarget}.
+ */
 export function paceStatusFor(goal: {
     integration: string
     metric: string
+    connected?: boolean
 }): typeof paceStatus {
-    return isLimit(goal.integration, goal.metric) ? limitPaceStatus : paceStatus
+    if (!isLimit(goal.integration, goal.metric)) return paceStatus
+    return goal.connected === false ? () => "behind" : limitPaceStatus
 }
 
 /**
@@ -305,7 +331,9 @@ export function goalPace(goal: Goal, now = Date.now()): PaceStatus {
     if (goal.period === "DAILY") {
         if (isRestDay(goal, now)) return "onTrack"
         if (isLimit(goal.integration, goal.metric))
-            return goal.progress <= goal.target ? "onTrack" : "behind"
+            return meetsTarget(goal, goal.progress, goal.target, goal.connected)
+                ? "onTrack"
+                : "behind"
         return goal.progress >= goal.target ? "onTrack" : "atRisk"
     }
     return paceStatusFor(goal)(goal.progress, goal.target, true, now)
@@ -332,8 +360,10 @@ export function targetByNow(goal: Goal, now = Date.now()): number {
 export function onTrackFraction(goal: Goal, now = Date.now()): number {
     if (isRestDay(goal, now)) return 1
     const target = targetByNow(goal, now)
-    if (isLimit(goal.integration, goal.metric))
+    if (isLimit(goal.integration, goal.metric)) {
+        if (goal.connected === false) return 0
         return goal.progress <= target ? 1 : target / goal.progress
+    }
     if (target <= 0) return 1
     return Math.min(1, goal.progress / target)
 }

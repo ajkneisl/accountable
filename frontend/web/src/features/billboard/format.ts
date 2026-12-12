@@ -107,10 +107,12 @@ export function isLimit(integration: string, metric: string): boolean {
 export function meetsTarget(
     goal: { integration: string; metric: string },
     value: number,
-    target: number
+    target: number,
+    // Without the integration, a limit's value is a stand-in 0: it's missed.
+    connected = true
 ): boolean {
     return isLimit(goal.integration, goal.metric)
-        ? value <= target
+        ? connected && value <= target
         : value >= target
 }
 
@@ -253,8 +255,11 @@ export function limitPaceStatus(
 export function paceStatusFor(goal: {
     integration: string
     metric: string
+    connected?: boolean
 }): typeof paceStatus {
-    return isLimit(goal.integration, goal.metric) ? limitPaceStatus : paceStatus
+    if (!isLimit(goal.integration, goal.metric)) return paceStatus
+    // A limit without its integration connected is behind: see meetsTarget.
+    return goal.connected === false ? () => "behind" : limitPaceStatus
 }
 
 export const PACE_LABEL: Record<PaceStatus, string> = {

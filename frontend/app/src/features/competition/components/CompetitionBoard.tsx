@@ -19,7 +19,8 @@ import {
     type CompetitionWeek,
     getCompetitionWeek,
     removeCompetitionGoal,
-    useApi
+    useApi,
+    type WorkoutType
 } from "@shared/index"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
@@ -45,7 +46,8 @@ import {
     localWeekStart,
     meetsTarget,
     streakLabel,
-    unitLabel
+    unitLabel,
+    workoutTypesLabel
 } from "../../dashboard/types"
 import { FALLBACK_BAR_COLOR, onMemberFill } from "../colors"
 import {
@@ -71,8 +73,11 @@ function goalLabel(board: CompetitionGoalBoard): string {
     const unit = unitLabel(board.integration, board.metric)
     const cadence = board.period === "DAILY" ? "day" : "week"
     const target = formatAmount(board.integration, board.metric, board.target)
+    const types = board.workoutTypes?.length
+        ? ` · ${workoutTypesLabel(board.workoutTypes)}`
+        : ""
     const minimum = board.minWorkoutMin ? ` · ${board.minWorkoutMin}+ min` : ""
-    return `${target} ${unit} / ${cadence}${minimum}`
+    return `${target} ${unit} / ${cadence}${types}${minimum}`
 }
 
 const WEEKDAY = ["M", "T", "W", "T", "F", "S", "S"]
@@ -458,7 +463,14 @@ function GoalProgress({
             : `Nothing on ${dayName} yet`
     } else if (day !== null) {
         featured = rows
-            .filter((r) => meetsTarget(board, r.m.vals[day] ?? 0, board.target))
+            .filter((r) =>
+                meetsTarget(
+                    board,
+                    r.m.vals[day] ?? 0,
+                    board.target,
+                    r.m.connected
+                )
+            )
             .map((r) => r.m)
         summary = `${featured.length} of ${rows.length} hit it on ${dayName}`
     } else {
@@ -518,11 +530,6 @@ function GoalProgress({
                 <View className="px-5 pb-5 pt-1">
                     {rankedDay ? (
                         <View className="gap-3">
-                            <Text className="text-[12px] leading-[17px] text-ink-3">
-                                A weekly goal has no daily target, so this ranks
-                                everyone by {WEEKDAY_NAME[day]}'s{" "}
-                                {unitLabel(board.integration, board.metric)}.
-                            </Text>
                             {rows.map(({ m }, i) => {
                                 const isMe = m.userID === meID
                                 return (
@@ -935,18 +942,20 @@ export function GoalsPage({
     const day = picked?.offset === offset ? picked.day : null
     const [editing, setEditing] = useState<CompetitionGoalBoard | null>(null)
 
-    // Adding a goal that already exists replaces it, minimum included.
+    // Adding a goal that already exists replaces it, minimum and types included.
     async function save(
         board: CompetitionGoalBoard,
         target: number,
-        minWorkoutMin: number | null
+        minWorkoutMin: number | null,
+        workoutTypes: WorkoutType[] | null
     ) {
         await addCompetitionGoal(api, competition.id, {
             integration: board.integration,
             metric: board.metric,
             period: board.period,
             target,
-            ...(minWorkoutMin ? { minWorkoutMin } : {})
+            ...(minWorkoutMin ? { minWorkoutMin } : {}),
+            ...(workoutTypes ? { workoutTypes } : {})
         })
         onChanged()
     }
@@ -1053,9 +1062,13 @@ export function GoalsPage({
                     goal={editing}
                     shared
                     onClose={() => setEditing(null)}
-                    onSave={(target, _color, minWorkoutMin) =>
-                        save(editing, target, minWorkoutMin)
-                    }
+                    onSave={(
+                        target,
+                        _color,
+                        minWorkoutMin,
+                        _days,
+                        workoutTypes
+                    ) => save(editing, target, minWorkoutMin, workoutTypes)}
                     onDelete={() => remove(editing)}
                 />
             )}

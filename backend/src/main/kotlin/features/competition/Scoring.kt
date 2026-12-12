@@ -28,10 +28,13 @@ fun firstCountedDay(weekStart: Long, since: Long, zone: ZoneId): Int {
     return if (days in 1..6) days.toInt() else 0
 }
 
-/** Whether a finished week's per-day [vals] (Monday first) meet [this] goal. */
-fun GoalDefinition.metWeek(vals: List<Long>, firstDay: Int = 0): Boolean =
-    if (period == GoalPeriod.DAILY) (firstDay until 7).all { isMet(vals[it]) }
-    else isMet(vals.sum())
+/**
+ * Whether a finished week's per-day [vals] (Monday first) meet [this] goal, for a member who has or
+ * hasn't [connected] its integration (see [isMet]).
+ */
+fun GoalDefinition.metWeek(vals: List<Long>, firstDay: Int = 0, connected: Boolean = true): Boolean =
+    if (period == GoalPeriod.DAILY) (firstDay until 7).all { isMet(vals[it], connected) }
+    else isMet(vals.sum(), connected)
 
 /**
  * Whether [this] goal is on pace on [weekday] (0 = Monday) of a week with per-day [vals] so far.
@@ -40,14 +43,20 @@ fun GoalDefinition.metWeek(vals: List<Long>, firstDay: Int = 0): Boolean =
  * checked today, because once it's broken it can't be undone. A weekly goal is held to its target
  * spread over the days that are over (for a limit, the days through today).
  */
-fun GoalDefinition.onPace(vals: List<Long>, weekday: Int, firstDay: Int = 0): Boolean {
+fun GoalDefinition.onPace(
+    vals: List<Long>,
+    weekday: Int,
+    firstDay: Int = 0,
+    connected: Boolean = true,
+): Boolean {
     if (period == GoalPeriod.DAILY) {
         val through = if (direction == GoalDirection.AT_MOST) weekday + 1 else weekday
-        return (firstDay until through).all { isMet(vals[it]) }
+        return (firstDay until through).all { isMet(vals[it], connected) }
     }
     val total = vals.sum()
     return when (direction) {
         GoalDirection.AT_LEAST -> total * 7 >= target * weekday
-        GoalDirection.AT_MOST -> total * 7 <= target * (weekday + 1)
+        // Without the integration, the total is a stand-in 0: see [isMet].
+        GoalDirection.AT_MOST -> connected && total * 7 <= target * (weekday + 1)
     }
 }

@@ -161,7 +161,6 @@ export function PostUpdateSheet({
             }}
         >
             <SheetField
-                label="What's new?"
                 hint={
                     text.length >= COUNT_FROM
                         ? `${MAX_STATUS - text.length} characters left`
@@ -170,81 +169,91 @@ export function PostUpdateSheet({
                           : undefined
                 }
             >
-                <TextInput
-                    value={text}
-                    onChangeText={setText}
-                    selection={placeCursor}
-                    onSelectionChange={(e) => {
-                        setSelection(e.nativeEvent.selection)
-                        setPlaceCursor(undefined)
-                    }}
-                    placeholder="A win, a setback, a plan for the week…"
-                    placeholderTextColor={colors.ink3}
-                    multiline
-                    autoFocus
-                    maxLength={MAX_STATUS}
-                    textAlignVertical="top"
-                    accessibilityLabel="Your update"
-                    style={{ minHeight: 140, fontSize: 17 }}
-                    className="rounded-[14px] border border-line bg-bg-card px-4 pb-3.5 pt-3.5 text-ink"
-                />
+                {/* The text box, with its photos and the button that adds
+                    them along its bottom edge. */}
+                <View className="rounded-[14px] border border-line bg-bg-card">
+                    <TextInput
+                        value={text}
+                        onChangeText={setText}
+                        selection={placeCursor}
+                        onSelectionChange={(e) => {
+                            setSelection(e.nativeEvent.selection)
+                            setPlaceCursor(undefined)
+                        }}
+                        placeholder="What's up?"
+                        placeholderTextColor={colors.ink3}
+                        multiline
+                        autoFocus
+                        maxLength={MAX_STATUS}
+                        textAlignVertical="top"
+                        accessibilityLabel="Your update"
+                        style={{ minHeight: 120, fontSize: 17 }}
+                        className="px-4 pb-2 pt-3.5 text-ink"
+                    />
+                    {photos.length > 0 && (
+                        <View className="flex-row flex-wrap gap-2 px-3 pb-2">
+                            {photos.map((uri, i) => (
+                                <View key={uri}>
+                                    <Image
+                                        source={{ uri }}
+                                        accessibilityIgnoresInvertColors
+                                        accessibilityLabel={`Photo ${i + 1}`}
+                                        style={{
+                                            width: 64,
+                                            height: 64,
+                                            borderRadius: 10
+                                        }}
+                                        className="bg-bg-sunken"
+                                    />
+                                    <Pressable
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Remove photo ${i + 1}`}
+                                        hitSlop={8}
+                                        onPress={() =>
+                                            setPhotos((prev) =>
+                                                prev.filter((p) => p !== uri)
+                                            )
+                                        }
+                                        className="absolute right-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-black/60 active:opacity-70"
+                                    >
+                                        <CrossIcon color="#fff" size={10} />
+                                    </Pressable>
+                                </View>
+                            ))}
+                        </View>
+                    )}
+                    <View className="flex-row items-center gap-3 px-3 pb-3">
+                        {room > 0 && (
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Add a photo"
+                                accessibilityHint="Everyone who sees the update sees its photos."
+                                accessibilityState={{ busy: picking }}
+                                disabled={picking}
+                                onPress={addPhotos}
+                                className="h-9 flex-row items-center gap-2 rounded-full border border-dashed border-line px-3.5 active:opacity-70"
+                            >
+                                {picking ? (
+                                    <Spinner size={16} />
+                                ) : (
+                                    <CameraIcon color={colors.ink3} size={18} />
+                                )}
+                                <Text className="text-[14px] text-ink-2">
+                                    Add a photo
+                                </Text>
+                            </Pressable>
+                        )}
+                        {photos.length > 0 && (
+                            <Text className="text-[13px] text-ink-3">
+                                {photos.length} of {MAX_STATUS_PHOTOS}
+                            </Text>
+                        )}
+                    </View>
+                </View>
                 <MentionSuggestions
                     people={suggestions}
                     onPick={(p) => pickMention(p.username)}
                 />
-            </SheetField>
-
-            <SheetField
-                label="Photos"
-                hint={`Up to ${MAX_STATUS_PHOTOS}. Everyone who sees the update sees them.`}
-            >
-                <View className="flex-row flex-wrap gap-2">
-                    {photos.map((uri, i) => (
-                        <View key={uri}>
-                            <Image
-                                source={{ uri }}
-                                accessibilityIgnoresInvertColors
-                                accessibilityLabel={`Photo ${i + 1}`}
-                                style={{
-                                    width: 76,
-                                    height: 76,
-                                    borderRadius: 12
-                                }}
-                                className="bg-bg-sunken"
-                            />
-                            <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Remove photo ${i + 1}`}
-                                hitSlop={8}
-                                onPress={() =>
-                                    setPhotos((prev) =>
-                                        prev.filter((p) => p !== uri)
-                                    )
-                                }
-                                className="absolute right-1 top-1 h-6 w-6 items-center justify-center rounded-full bg-black/60 active:opacity-70"
-                            >
-                                <CrossIcon color="#fff" size={12} />
-                            </Pressable>
-                        </View>
-                    ))}
-                    {room > 0 && (
-                        <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="Add a photo"
-                            accessibilityState={{ busy: picking }}
-                            disabled={picking}
-                            onPress={addPhotos}
-                            style={{ width: 76, height: 76 }}
-                            className="items-center justify-center rounded-[12px] border border-dashed border-line bg-bg-card active:opacity-70"
-                        >
-                            {picking ? (
-                                <Spinner size={18} />
-                            ) : (
-                                <CameraIcon color={colors.ink3} size={24} />
-                            )}
-                        </Pressable>
-                    )}
-                </View>
             </SheetField>
 
             <SheetField label="Post to">

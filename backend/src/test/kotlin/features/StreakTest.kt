@@ -15,10 +15,13 @@ import features.streak.DayStatus
 import features.streak.currentStreak
 import features.goals.dayMask
 import features.streak.streakFor
+import features.streak.StreakDayGoal
+import features.streak.streakDays
 import features.streak.streakHistory
 import integrations.GitHubTable
 import integrations.LeetCodeTable
 import integrations.ScreenTimeTable
+import integrations.api.UserIntegrations
 import integrations.api.startOfUtcDay
 import java.time.Instant
 import java.time.ZoneOffset
@@ -62,7 +65,8 @@ class StreakTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, Goals, GitHubTable, LeetCodeTable, ScreenTimeTable)
+            SchemaUtils.create(Users, UserIntegrations, Goals, GitHubTable, LeetCodeTable, ScreenTimeTable)
+            UserIntegrations.deleteAll()
             GitHubTable.deleteAll()
             ScreenTimeTable.deleteAll()
             LeetCodeTable.deleteAll()
@@ -103,6 +107,15 @@ class StreakTest {
     /** Move every goal of [userID] to [createdAt]: [upsertGoal] stamps the real clock, not [now]. */
     private fun backdateGoals(userID: UUID, createdAt: Long = dayStart(-30)) = transaction {
         Goals.update({ Goals.userID eq userID }) { it[Goals.createdAt] = createdAt }
+    }
+
+    /** Connect screen time for [userID], as the app's first import does. */
+    private fun connectScreenTime(userID: UUID) = transaction {
+        UserIntegrations.insert {
+            it[UserIntegrations.userID] = userID
+            it[integration] = "screen_time"
+            it[externalID] = "apple_screen_time"
+        }
     }
 
     private fun dailyScreenTimeLimit(userID: UUID, target: Long) =
@@ -225,6 +238,7 @@ class StreakTest {
     @Test
     fun `streakFor counts screen time days at or under the limit`() = runBlocking {
         val user = newUser()
+        connectScreenTime(user)
         seedScreenTime(user, 0, 60)
         seedScreenTime(user, -1, 120) // exactly the limit still passes
         seedScreenTime(user, -2, 121)
@@ -232,8 +246,34 @@ class StreakTest {
     }
 
     @Test
+    fun `a screen time limit fails without screen time connected`() = runBlocking {
+        // Nothing synced reads as 0 minutes, which is under any limit: it mustn't pass.
+        val user = newUser()
+        assertEquals(0, streakFor(user, listOf(dailyScreenTimeLimit(user, target = 120)), now))
+
+        connectScreenTime(user)
+        for (offset in 0 downTo -2) seedScreenTime(user, offset, 30)
+        seedScreenTime(user, -3, 200)
+        assertEquals(3, streakFor(user, listOf(dailyScreenTimeLimit(user, target = 120)), now))
+    }
+
+    @Test
+    fun `streakDays marks an unconnected limit as missed`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "screen_time", "minutes", GoalPeriod.DAILY, 120)
+        backdateGoals(user)
+        val yesterday = streakDays(user, days = 2, now = now).first()
+        assertEquals(DayStatus.MISS, yesterday.status)
+        assertEquals(
+            listOf(StreakDayGoal("screen_time", "minutes", GoalPeriod.DAILY, 0, 120, false)),
+            yesterday.goals,
+        )
+    }
+
+    @Test
     fun `streakFor leaves today out once screen time goes over the limit`() = runBlocking {
         val user = newUser()
+        connectScreenTime(user)
         seedScreenTime(user, 0, 200)
         seedScreenTime(user, -1, 30)
         seedScreenTime(user, -2, 121)
@@ -408,5 +448,37 @@ class StreakTest {
     fun `streakHistory is all NONE when the user has no goals`() = runBlocking {
         val history = streakHistory(newUser(), days = 3, now = now)
         assertEquals(List(3) { DayStatus.NONE }, history)
+    }
+    @Test
+    fun `streakDays says which goals decided each day`() = runBlocking {
+        // 2024-01-10 is a Wednesday, so offset -3 (Sunday) ends last week.
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 2)
+        upsertGoal(user, "leetcode", "easy", GoalPeriod.WEEKLY, 5)
+        backdateGoals(user)
+        seedGithub(user, -1, 1)
+        seedGithub(user, -2, 3)
+        seedGithub(user, -3, 2)
+        seedLeetEasy(user, -3, 3)
+
+        val days = streakDays(user, days = 4, now = now)
+        assertEquals(listOf(dayStart(-3), dayStart(-2), dayStart(-1), dayStart(0)), days.map { it.date })
+
+        // Last week: the daily goal was met, but the weekly one fell short, so the day missed.
+        val sunday = days[0]
+        assertEquals(DayStatus.MISS, sunday.status)
+        assertEquals(
+            listOf(
+                StreakDayGoal("github", "commits", GoalPeriod.DAILY, 2, 2, true),
+                StreakDayGoal("leetcode", "easy", GoalPeriod.WEEKLY, 3, 5, false),
+            ),
+            sunday.goals,
+        )
+
+        // This week: only the daily goal is checked so far.
+        assertEquals(DayStatus.ON, days[1].status)
+        assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 3, 2, true)), days[1].goals)
+        assertEquals(DayStatus.MISS, days[2].status)
+        assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 1, 2, false)), days[2].goals)
     }
 }

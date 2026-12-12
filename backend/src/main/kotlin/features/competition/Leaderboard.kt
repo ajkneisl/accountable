@@ -1,5 +1,6 @@
 package features.competition
 
+import features.goals.connectedIntegrations
 import features.goals.metricByDay
 import features.goals.weekOf
 import features.goals.weekWindow
@@ -50,10 +51,13 @@ suspend fun leaderboardFor(competition: Competition, now: Long): Leaderboard {
         val spanStart = weeks.last().first
         val spanEnd = weeks.first().second
         val values = goals.map { it to metricByDay(member.userID, it, spanStart, spanEnd) }
+        val connected = connectedIntegrations(member.userID)
         goalsMet[member.userID] =
             weeks.map { (start, _) ->
                 val firstDay = firstCountedDay(start, since, zone)
-                values.count { (goal, byDay) -> goal.metWeek(byDay.weekOf(start, zone), firstDay) }
+                values.count { (goal, byDay) ->
+                    goal.metWeek(byDay.weekOf(start, zone), firstDay, goal.integration in connected)
+                }
             }
     }
 

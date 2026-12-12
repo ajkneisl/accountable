@@ -10,7 +10,7 @@ import {
     getCompetitionWeek,
     useApi
 } from "@shared/index"
-import { computeStandings } from "./standings"
+import { computeStandings, type MemberStanding } from "./standings"
 
 /** Competitions ranked per load; each costs two requests. */
 const MAX_COMPETITIONS = 10
@@ -19,6 +19,15 @@ export type CompetitionRank = {
     /** The user's place this week, 1 = first; null while no shared goal ranks anyone. */
     rank: number | null
     members: number
+    /** Everyone, leader first; empty while no shared goal ranks anyone. */
+    standings: MemberStanding[]
+}
+
+/** "1st", "2nd", "3rd", "11th". */
+export function ordinal(n: number): string {
+    const tens = n % 100
+    if (tens >= 11 && tens <= 13) return `${n}th`
+    return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`
 }
 
 /** Each competition's {@link CompetitionRank} by id, filled in as they load. */
@@ -35,20 +44,17 @@ export function useCompetitionRanks(
             Promise.all([getCompetition(api, id), getCompetitionWeek(api, id)])
                 .then(([detail, week]) => {
                     if (cancelled) return
-                    const place =
+                    const standings =
                         week.goals.length > 0
-                            ? computeStandings(
-                                  detail,
-                                  week,
-                                  true,
-                                  {}
-                              ).findIndex((s) => s.userID === meID)
-                            : -1
+                            ? computeStandings(detail, week, true, {})
+                            : []
+                    const place = standings.findIndex((s) => s.userID === meID)
                     setRanks((known) => ({
                         ...known,
                         [id]: {
                             rank: place >= 0 ? place + 1 : null,
-                            members: detail.members.length
+                            members: detail.members.length,
+                            standings
                         }
                     }))
                 })

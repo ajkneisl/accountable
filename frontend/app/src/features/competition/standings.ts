@@ -58,7 +58,12 @@ export function dayStates(
     return Array.from({ length: 7 }, (_, i): DayState => {
         if (i < first) return "excluded"
         if (i > today) return "future"
-        const met = meetsTarget(board, member.vals[i] ?? 0, board.target)
+        const met = meetsTarget(
+            board,
+            member.vals[i] ?? 0,
+            board.target,
+            member.connected
+        )
         if (i < today) return met ? "hit" : "missed"
         // Today: reaching a target settles it, but a limit only once it's broken.
         if (limit) return met ? "pending" : "missed"
@@ -84,7 +89,8 @@ export function memberOnPace(
     return meetsTarget(
         board,
         member?.total ?? 0,
-        paceTarget(board, currentWeek, now)
+        paceTarget(board, currentWeek, now),
+        member?.connected
     )
 }
 

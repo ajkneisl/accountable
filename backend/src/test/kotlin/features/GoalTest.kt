@@ -9,6 +9,7 @@ import features.goals.goalFor
 import features.goals.updateGoal
 import features.goals.upsertGoal
 import features.habits.HabitColor
+import integrations.WorkoutType
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -129,5 +130,31 @@ class GoalTest {
 
         updateGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, null, null, 0)
         assertNull(goalFor(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY)?.minWorkoutMin)
+    }
+
+    @Test
+    fun `workout types are stored, edited and cleared`() = runBlocking {
+        val user = createUser("types", "types@e.com", "hash", "UTC").id
+        val lifting = setOf(WorkoutType.WEIGHTLIFTING)
+        upsertGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 3, workoutTypes = lifting)
+        suspend fun stored() = goalFor(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY)?.workoutTypes
+        assertEquals(lifting, stored())
+
+        // Editing something else leaves them alone.
+        updateGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4, null)
+        assertEquals(lifting, stored())
+
+        val strength = setOf(WorkoutType.WEIGHTLIFTING, WorkoutType.CORE)
+        updateGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, null, null, workoutTypes = strength)
+        assertEquals(strength, stored())
+
+        // Empty counts every type again, and so does naming every type.
+        updateGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, null, null, workoutTypes = emptySet())
+        assertNull(stored())
+        updateGoal(
+            user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, null, null,
+            workoutTypes = WorkoutType.entries.toSet(),
+        )
+        assertNull(stored())
     }
 }

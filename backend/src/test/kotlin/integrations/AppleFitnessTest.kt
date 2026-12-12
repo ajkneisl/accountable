@@ -183,4 +183,32 @@ class AppleFitnessTest {
         val calories = longOnes.copy(metric = "calories")
         assertEquals(800L, sumMetric(testUserID, calories, start, end))
     }
+
+    @Test
+    fun `workout types limit which workouts a goal counts`() = runBlocking {
+        addWorkout(testUserID, WorkoutType.WEIGHTLIFTING, 20, 150, lateEveningLocal)
+        addWorkout(testUserID, WorkoutType.WEIGHTLIFTING, 50, 250, lateEveningLocal)
+        addWorkout(testUserID, WorkoutType.RUN, 40, 400, lateEveningLocal)
+        val start = startOfDay(lateEveningLocal, zone)
+        val end = start + 86_400_000
+
+        val lifting =
+            Goal(testUserID, "apple_fitness", "workouts", GoalPeriod.DAILY, 1, 0, workoutTypes = setOf(WorkoutType.WEIGHTLIFTING))
+        assertEquals(2L, sumMetric(testUserID, lifting, start, end))
+        assertEquals(mapOf(start to 2L), metricByDay(testUserID, lifting, start, end))
+
+        // With a minimum too, a workout has to pass both.
+        assertEquals(1L, sumMetric(testUserID, lifting.copy(minWorkoutMin = 30), start, end))
+
+        // A calories goal sums only those types' calories.
+        assertEquals(400L, sumMetric(testUserID, lifting.copy(metric = "calories"), start, end))
+
+        // Competition goals count the same way.
+        val shared =
+            CompetitionGoal(
+                UUID.randomUUID(), "apple_fitness", "workouts", GoalPeriod.DAILY, 1, 0,
+                workoutTypes = setOf(WorkoutType.RUN, WorkoutType.SWIM),
+            )
+        assertEquals(1L, sumMetric(testUserID, shared, start, end))
+    }
 }

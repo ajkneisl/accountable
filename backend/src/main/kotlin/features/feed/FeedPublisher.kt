@@ -6,6 +6,7 @@ import features.competition.goalsForCompetition
 import features.goals.GoalDefinition
 import features.goals.GoalDirection
 import features.goals.GoalPeriod
+import features.goals.countsWorkout
 import features.goals.currentWindow
 import features.goals.direction
 import features.goals.goalsFor
@@ -236,7 +237,11 @@ private suspend fun workoutDrafts(
                     proof = row.workoutProof(),
                 ),
             happenedAt = minOf(now, happenedAt),
-            chips = goals.map { workoutChip(it, upToThisOne, happenedAt, zone) },
+            // A goal limited to other workout types has nothing to show on this one's card.
+            chips =
+                goals
+                    .filter { it.definition.workoutTypes?.contains(row[AppleFitnessWorkouts.type]) != false }
+                    .map { workoutChip(it, upToThisOne, happenedAt, zone) },
         )
     }
 }
@@ -250,12 +255,15 @@ private fun workoutChip(
 ): Chip {
     val definition = goal.definition
     val windowStart = currentWindow(definition.period, happenedAt, zone).first
-    val inWindow = upToThisOne.filter { it[AppleFitnessWorkouts.happenedAt] >= windowStart }
-    // A workouts goal with a minimum only counts workouts that long, as its progress does.
-    val minMinutes = definition.minWorkoutMin ?: 0L
+    // Only the workouts that count toward the goal (its types, its minimum), as its progress does.
+    val inWindow =
+        upToThisOne.filter {
+            it[AppleFitnessWorkouts.happenedAt] >= windowStart &&
+                definition.countsWorkout(it[AppleFitnessWorkouts.type], it[AppleFitnessWorkouts.durationMin])
+        }
     val value =
         if (definition.metric == "calories") inWindow.sumOf { it[AppleFitnessWorkouts.calories] }
-        else inWindow.count { it[AppleFitnessWorkouts.durationMin] >= minMinutes }.toLong()
+        else inWindow.size.toLong()
     val met = definition.isMet(value)
     return Chip(goal, value, met, met)
 }

@@ -11,6 +11,7 @@ import integrations.GitHubTable
 import integrations.LeetCodeTable
 import integrations.ScreenTimeTable
 import integrations.api.IntegrationTable
+import integrations.api.integrationsFor
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -110,6 +111,17 @@ fun GoalDefinition.isMet(value: Long): Boolean =
     }
 
 /**
+ * [isMet] for a user who has or hasn't [connected] this goal's integration. Without it, a limit's
+ * value is a stand-in 0 that would pass it, so the goal fails instead. A goal that counts up fails
+ * on 0 anyway.
+ */
+fun GoalDefinition.isMet(value: Long, connected: Boolean): Boolean =
+    (connected || direction == GoalDirection.AT_LEAST) && isMet(value)
+
+/** The integrations [userID] has connected, for [isMet]. */
+suspend fun connectedIntegrations(userID: UUID): Set<String> = integrationsFor(userID).toSet()
+
+/**
  * Start (inclusive) and end (exclusive) ms-epoch bounds of the current [period] window containing
  * [now], evaluated in [zone]. Daily windows are that local calendar day; weekly windows start on
  * the local Monday. Computed via calendar arithmetic so DST transitions stay correct.
@@ -163,9 +175,9 @@ fun Map<Long, Long>.weekOf(weekStart: Long, zone: ZoneId): List<Long> {
 }
 
 /**
- * Per-day count of [goal]'s qualifying workouts in [start, end), if [goal] is a workouts goal with a
- * [GoalDefinition.minWorkoutMin]; null otherwise. The day rollup counts every workout, so these are
- * counted from the workouts themselves. Must run inside a transaction.
+ * Per-day value of [goal]'s metric in [start, end) over only the workouts that count toward it, if
+ * [goal] [filtersWorkouts]; null otherwise: the count of qualifying workouts for a workouts goal, or
+ * their calories for a calories goal. Must run inside a transaction.
  */
 private fun qualifyingWorkoutsByDay(
     userID: UUID,
@@ -173,18 +185,26 @@ private fun qualifyingWorkoutsByDay(
     start: Long,
     end: Long,
 ): Map<Long, Long>? {
-    val minMinutes = goal.minWorkoutMin ?: return null
-    if (goal.integration != "apple_fitness" || goal.metric != "workouts") return null
+    if (!goal.filtersWorkouts) return null
+    val minMinutes = goal.minWorkoutMin.takeIf { goal.metric == "workouts" }
+    val types = goal.workoutTypes
     return AppleFitnessWorkouts.selectAll()
         .where {
-            (AppleFitnessWorkouts.userID eq userID) and
-                (AppleFitnessWorkouts.dayStart greaterEq start) and
-                (AppleFitnessWorkouts.dayStart less end) and
-                (AppleFitnessWorkouts.durationMin greaterEq minMinutes)
+            var condition =
+                (AppleFitnessWorkouts.userID eq userID) and
+                    (AppleFitnessWorkouts.dayStart greaterEq start) and
+                    (AppleFitnessWorkouts.dayStart less end)
+            if (minMinutes != null) {
+                condition = condition and (AppleFitnessWorkouts.durationMin greaterEq minMinutes)
+            }
+            if (types != null) condition = condition and (AppleFitnessWorkouts.type inList types)
+            condition
         }
-        .groupingBy { it[AppleFitnessWorkouts.dayStart] }
-        .eachCount()
-        .mapValues { it.value.toLong() }
+        .groupBy { it[AppleFitnessWorkouts.dayStart] }
+        .mapValues { (_, rows) ->
+            if (goal.metric == "calories") rows.sumOf { it[AppleFitnessWorkouts.calories] }
+            else rows.size.toLong()
+        }
 }
 
 /**
@@ -192,7 +212,7 @@ private fun qualifyingWorkoutsByDay(
  * rows fall in the window.
  */
 suspend fun sumMetric(userID: UUID, goal: GoalDefinition, start: Long, end: Long): Long {
-    if (goal.minWorkoutMin != null) {
+    if (goal.filtersWorkouts) {
         suspendTransaction { qualifyingWorkoutsByDay(userID, goal, start, end) }
             ?.let { return it.values.sum() }
     }

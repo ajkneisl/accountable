@@ -41,18 +41,15 @@ import {
 import { useColors, useScheme } from "../../../theme"
 
 /**
- * Logging a workout (for anyone with a goal on them), then sync beside the gear,
- * so every source can be pulled in from home.
+ * Sync beside the gear, so every source can be pulled in from home. Logging a
+ * workout joins them only when there's no compose card on the feed to hold it.
  */
-function HomeActions() {
+function HomeActions({ logWorkout }: { logWorkout: boolean }) {
     const colors = useColors()
-    const { data, openLogWorkout } = useAppData()
-    const tracksWorkouts = [...data.goals, ...data.competitionGoals].some(
-        (g) => g.integration === "apple_fitness"
-    )
+    const { openLogWorkout } = useAppData()
     return (
         <View className="flex-row gap-2.5">
-            {tracksWorkouts && (
+            {logWorkout && (
                 <SpotlightTarget id={TOUR.workout}>
                     <CircleButton
                         label="Log a workout"
@@ -99,20 +96,31 @@ function InviteCard() {
     )
 }
 
-/** A prompt at the top of the feed that opens the sheet to write an update. */
-function ComposeCard({ onPress }: { onPress: () => void }) {
+/**
+ * A prompt at the top of the feed that opens the sheet to write an update,
+ * with logging a workout beside it for anyone with a goal on them.
+ */
+function ComposeCard({
+    onPress,
+    logWorkout
+}: {
+    onPress: () => void
+    logWorkout: boolean
+}) {
     const user = useAtomValue(userAtom)
     const scheme = useScheme()
+    const colors = useColors()
+    const { openLogWorkout } = useAppData()
     if (!user) return null
     const fill = memberFill(user.color, scheme)
     return (
-        <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Post an update"
-            onPress={onPress}
-            className="active:opacity-80"
-        >
-            <Card className="flex-row items-center gap-3 p-4">
+        <Card className="flex-row items-center gap-2 py-3 pl-4 pr-3">
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Post an update"
+                onPress={onPress}
+                className="flex-1 flex-row items-center gap-3 py-1 active:opacity-60"
+            >
                 <Avatar
                     userID={user.userID}
                     username={user.username}
@@ -121,11 +129,36 @@ function ComposeCard({ onPress }: { onPress: () => void }) {
                     onFill={onMemberFill(fill, scheme)}
                     size={36}
                 />
-                <Text className="flex-1 text-[15px] text-ink-3">
+                <Text
+                    numberOfLines={1}
+                    className="flex-1 text-[15px] text-ink-3"
+                >
                     Share an update…
                 </Text>
-            </Card>
-        </Pressable>
+            </Pressable>
+            {logWorkout && (
+                <SpotlightTarget id={TOUR.workout}>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Log a workout"
+                        onPress={openLogWorkout}
+                        hitSlop={6}
+                        className="h-9 flex-row items-center gap-1.5 rounded-full bg-bg-sunken pl-2.5 pr-3.5 active:opacity-60"
+                    >
+                        {/* A runner, not a plus: plus means "new item" elsewhere. */}
+                        <SymbolIcon
+                            name="figure.run"
+                            size={15}
+                            frame={18}
+                            color={colors.ink2}
+                        />
+                        <Text className="text-[14px] font-semibold text-ink-2">
+                            Workout
+                        </Text>
+                    </Pressable>
+                </SpotlightTarget>
+            )}
+        </Card>
     )
 }
 
@@ -158,26 +191,30 @@ export default function Home() {
         habits.reload()
     }
 
+    const competing = data.competitions.length > 0
+    const tracksWorkouts = allGoals.some(
+        (g) => g.integration === "apple_fitness"
+    )
+
     if (error) {
         return (
             <Screen
                 refreshing={loading}
                 onRefresh={refresh}
-                topRight={<HomeActions />}
+                topRight={<HomeActions logWorkout={tracksWorkouts} />}
             >
                 <LoadError message={error} onRetry={refresh} busy={loading} />
             </Screen>
         )
     }
 
-    const competing = data.competitions.length > 0
     const posts = feed.posts ?? []
 
     return (
         <Screen
             refreshing={loading}
             onRefresh={refresh}
-            topRight={<HomeActions />}
+            topRight={<HomeActions logWorkout={tracksWorkouts && !competing} />}
             // More of the feed loads as the end comes up, without being asked.
             onEndReached={
                 feed.hasMore && !feed.loadingMore
@@ -193,7 +230,13 @@ export default function Home() {
                 <GetStartedCard />
             ) : (
                 // Competition goals count as your own, as on the Goals tab.
-                <TodayCard goals={allGoals} streak={data.streak} />
+                <TodayCard
+                    goals={allGoals}
+                    habits={habits.data?.habits ?? []}
+                    streak={data.streak}
+                    competitions={data.competitions}
+                    meID={user?.userID}
+                />
             )}
 
             {loadedOnce.current && !fresh && !competing && <InviteCard />}
@@ -202,7 +245,12 @@ export default function Home() {
                 <Display size={22}>Recent activity</Display>
             )}
 
-            {competing && <ComposeCard onPress={() => setComposing(true)} />}
+            {competing && (
+                <ComposeCard
+                    onPress={() => setComposing(true)}
+                    logWorkout={tracksWorkouts}
+                />
+            )}
 
             {feed.error && posts.length === 0 && (
                 <Card className="gap-3 p-5">

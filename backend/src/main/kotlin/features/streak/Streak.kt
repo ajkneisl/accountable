@@ -7,12 +7,14 @@ import features.goals.currentWindow
 import features.goals.goalsFor
 import features.goals.isMet
 import features.goals.isRequiredOn
+import features.goals.connectedIntegrations
 import features.goals.metricByDay
 import features.goals.sumInRange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.serialization.Serializable
 import user.zoneOf
 
 /** Safety cap on how far back the streak walker will scan. */
@@ -65,6 +67,7 @@ suspend fun streakFor(
     val (dailyValues, weeklyValues) =
         loadMetricWindows(userID, today, MAX_STREAK_DAYS, dailyGoals, weeklyGoals, zone)
     val firstDays = firstDays(startedAt, zone)
+    val connected = connectedIntegrations(userID)
 
     var streak = 0
     var day = today
@@ -80,7 +83,9 @@ suspend fun streakFor(
 
         val due = active.filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(day.dayOfWeek) }
         val dailyPassed =
-            due.all { goal -> goal.isMet(dailyValues.getValue(goal).sumInRange(dayStart, dayEnd)) }
+            due.all { goal ->
+                goal.isMet(dailyValues.getValue(goal).sumInRange(dayStart, dayEnd), goal.integration in connected)
+            }
         if (!dailyPassed) {
             if (day != today) return streak
             day = day.minusDays(1)
@@ -91,7 +96,7 @@ suspend fun streakFor(
             val (weekStart, weekEnd) = currentWindow(GoalPeriod.WEEKLY, dayStart, zone)
             val weeklyPassed =
                 activeWeekly.all { goal ->
-                    goal.isMet(weeklyValues.getValue(goal).sumInRange(weekStart, weekEnd))
+                    goal.isMet(weeklyValues.getValue(goal).sumInRange(weekStart, weekEnd), goal.integration in connected)
                 }
             if (!weeklyPassed) return streak
         }
@@ -164,16 +169,48 @@ enum class DayStatus {
 }
 
 /**
+ * How one goal stood on a [StreakDay]: a daily goal's value for that day, or a weekly goal's total
+ * for the completed week the day is in.
+ */
+@Serializable
+data class StreakDayGoal(
+    val integration: String,
+    val metric: String,
+    val period: GoalPeriod,
+    val value: Long,
+    val target: Long,
+    val met: Boolean,
+)
+
+/**
+ * One day of [streakDays]: its [status] and the goals that decided it. [goals] holds the daily
+ * goals due that day and, once the day's week is over, the weekly goals it was checked against.
+ *
+ * @param date Start of the day, ms epoch, in the user's timezone.
+ */
+@Serializable
+data class StreakDay(val date: Long, val status: DayStatus, val goals: List<StreakDayGoal>)
+
+/**
  * Per-day pass/miss for the last [days] days (in the user's timezone) against their personal
  * goals, oldest first. A goal only applies from the day it was made, so days before every goal
  * are [DayStatus.NONE].
  * Today is [DayStatus.TODAY] if its daily goals are already met, [DayStatus.MISS] otherwise.
  */
-suspend fun streakHistory(userID: UUID, days: Int, now: Long): List<DayStatus> {
+suspend fun streakHistory(userID: UUID, days: Int, now: Long): List<DayStatus> =
+    streakDays(userID, days, now).map { it.status }
+
+/** [streakHistory], with the goals that decided each day. */
+suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
     require(days > 0) { "days must be positive" }
     val goals = goalsFor(userID)
-    if (goals.isEmpty()) return List(days) { DayStatus.NONE }
     val zone = zoneOf(userID)
+    if (goals.isEmpty()) {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return (days - 1 downTo 0).map {
+            StreakDay(startMs(today.minusDays(it.toLong()), zone), DayStatus.NONE, emptyList())
+        }
+    }
     val dailyGoals = goals.filter { it.period == GoalPeriod.DAILY }
     val weeklyGoals = goals.filter { it.period == GoalPeriod.WEEKLY }
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -181,6 +218,9 @@ suspend fun streakHistory(userID: UUID, days: Int, now: Long): List<DayStatus> {
     val (dailyValues, weeklyValues) =
         loadMetricWindows(userID, today, days, dailyGoals, weeklyGoals, zone)
     val firstDays = firstDays(createdAtOf(goals), zone)
+    val connected = connectedIntegrations(userID)
+    fun GoalDefinition.standing(value: Long) =
+        StreakDayGoal(integration, metric, period, value, target, isMet(value, integration in connected))
 
     return (days - 1 downTo 0).map { offset ->
         val day = today.minusDays(offset.toLong())
@@ -189,22 +229,25 @@ suspend fun streakHistory(userID: UUID, days: Int, now: Long): List<DayStatus> {
         val active = goals.activeOn(day, firstDays)
         val activeWeekly = active.filter { it.period == GoalPeriod.WEEKLY }
         val due = active.filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(day.dayOfWeek) }
-        val dailyPassed =
-            due.all { goal -> goal.isMet(dailyValues.getValue(goal).sumInRange(dayStart, dayEnd)) }
-        val weeklyPassed =
+        val daily = due.map { goal -> goal.standing(dailyValues.getValue(goal).sumInRange(dayStart, dayEnd)) }
+        // Weekly goals for the week in progress aren't checked yet.
+        val weekly =
             if (dayStart < currentWeekStart) {
                 val (weekStart, weekEnd) = currentWindow(GoalPeriod.WEEKLY, dayStart, zone)
-                activeWeekly.all { goal ->
-                    goal.isMet(weeklyValues.getValue(goal).sumInRange(weekStart, weekEnd))
+                activeWeekly.map { goal ->
+                    goal.standing(weeklyValues.getValue(goal).sumInRange(weekStart, weekEnd))
                 }
-            } else true
+            } else emptyList()
 
-        when {
-            !dailyPassed -> DayStatus.MISS
-            !weeklyPassed -> DayStatus.MISS
-            due.isEmpty() && activeWeekly.isEmpty() -> DayStatus.NONE
-            offset == 0 -> DayStatus.TODAY
-            else -> DayStatus.ON
-        }
+        val status =
+            when {
+                daily.any { !it.met } -> DayStatus.MISS
+                weekly.any { !it.met } -> DayStatus.MISS
+                due.isEmpty() && activeWeekly.isEmpty() -> DayStatus.NONE
+                offset == 0 -> DayStatus.TODAY
+                else -> DayStatus.ON
+            }
+        StreakDay(dayStart, status, daily + weekly)
     }
 }
+

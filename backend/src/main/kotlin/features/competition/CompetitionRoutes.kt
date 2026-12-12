@@ -5,7 +5,10 @@ import api.Error
 import features.feed.deleteStatusPhotos
 import features.feed.statusPhotosIn
 import features.goals.GoalPeriod
+import features.goals.connectedIntegrations
 import features.goals.validateMinWorkout
+import features.goals.validateWorkoutTypes
+import integrations.WorkoutType
 import features.goals.weekValues
 import features.goals.weekWindow
 import features.streak.streakFor
@@ -70,6 +73,8 @@ data class CreateCompetitionGoalRequest(
     val target: Long,
     /** Shortest workout (minutes) that counts, for a workouts goal; omit to count every one. */
     val minWorkoutMin: Long? = null,
+    /** The only workout types that count, for a workouts or calories goal; omit for every type. */
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /** Summary of a competition for list views. Omits members/goals. */
@@ -109,6 +114,7 @@ data class CompetitionGoalView(
     val target: Long,
     val createdAt: Long,
     val minWorkoutMin: Long? = null,
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /** Full competition view returned by GET /api/competitions/{id}. */
@@ -140,6 +146,11 @@ data class CompetitionMemberWeek(
      * the competition began, if that's this week. See [firstCountedDay].
      */
     val firstDay: Int = 0,
+    /**
+     * Whether the member has connected the goal's integration. Without it a limit's [vals] are
+     * stand-in zeros, and the goal counts as missed (see [features.goals.isMet]).
+     */
+    val connected: Boolean = true,
 )
 
 /** A competition goal with every member's week of progress against it. */
@@ -151,6 +162,7 @@ data class CompetitionGoalBoard(
     val target: Long,
     val members: List<CompetitionMemberWeek>,
     val minWorkoutMin: Long? = null,
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /** Weekview board returned by [COMPETITION_WEEK_ROUTE]: every shared goal × every member × day. */
@@ -322,6 +334,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                 members.associateWith {
                     findUserByID(it.userID)?.username ?: it.userID.toString()
                 }
+            val connected = members.associateWith { connectedIntegrations(it.userID) }
 
             val boards =
                 goals.map { goal ->
@@ -337,6 +350,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                                 vals = vals,
                                 total = vals.sum(),
                                 firstDay = firstCountedDay(weekStart, since, zone),
+                                connected = goal.integration in connected.getValue(member),
                             )
                         }
                     CompetitionGoalBoard(
@@ -346,6 +360,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                         target = goal.target,
                         members = memberWeeks,
                         minWorkoutMin = goal.minWorkoutMin,
+                        workoutTypes = goal.workoutTypes?.sorted(),
                     )
                 }
 
@@ -543,6 +558,7 @@ private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     }
     if (req.target <= 0) Error.text("target must be positive")
     validateMinWorkout(req.integration, req.metric, req.minWorkoutMin)
+    validateWorkoutTypes(req.integration, req.metric, req.workoutTypes)
 
     val goal =
         upsertCompetitionGoal(
@@ -552,6 +568,7 @@ private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             period = req.period,
             target = req.target,
             minWorkoutMin = req.minWorkoutMin,
+            workoutTypes = req.workoutTypes?.toSet(),
         )
     Cache.invalidateCompetition(competition.id)
     call.respond(goal.toView())
@@ -615,6 +632,7 @@ private fun CompetitionGoal.toView() =
         target = target,
         createdAt = createdAt,
         minWorkoutMin = minWorkoutMin,
+        workoutTypes = workoutTypes?.sorted(),
     )
 
 fun Route.competitionRoutes() {

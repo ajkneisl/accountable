@@ -10,7 +10,14 @@
 // the content draws under the status and navigation bars; pad for them there.
 
 import { type ReactNode } from "react"
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native"
+import {
+    Modal,
+    Platform,
+    Pressable,
+    ScrollView,
+    Text,
+    View
+} from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "./primitives"
 
@@ -52,7 +59,9 @@ export function Sheet({
             <View className="flex-1 bg-bg">
                 <View
                     className="flex-row justify-end px-5 pt-4"
-                    style={android ? { paddingTop: insets.top + 16 } : undefined}
+                    style={
+                        android ? { paddingTop: insets.top + 16 } : undefined
+                    }
                 >
                     <Pressable
                         onPress={onClose}
@@ -70,7 +79,9 @@ export function Sheet({
                 <ScrollView
                     contentContainerClassName="gap-6 px-5 pb-10 pt-1"
                     contentContainerStyle={
-                        android ? { paddingBottom: insets.bottom + 40 } : undefined
+                        android
+                            ? { paddingBottom: insets.bottom + 40 }
+                            : undefined
                     }
                     keyboardShouldPersistTaps="handled"
                     automaticallyAdjustKeyboardInsets
@@ -112,15 +123,17 @@ export function SheetField({
     hint,
     children
 }: {
-    label: string
+    label?: string
     hint?: string
     children: ReactNode
 }) {
     return (
         <View className="gap-2.5">
-            <Text className="text-[15px] font-semibold text-ink-2">
-                {label}
-            </Text>
+            {label !== undefined && (
+                <Text className="text-[15px] font-semibold text-ink-2">
+                    {label}
+                </Text>
+            )}
             {children}
             {hint !== undefined && (
                 <Text className="text-[13px] text-ink-3">{hint}</Text>

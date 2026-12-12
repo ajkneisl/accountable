@@ -63,7 +63,12 @@ export function dayStates(
     return Array.from({ length: 7 }, (_, i): DayState => {
         if (i < first) return "excluded"
         if (i > today) return "future"
-        const met = meetsTarget(board, member.vals[i] ?? 0, board.target)
+        const met = meetsTarget(
+            board,
+            member.vals[i] ?? 0,
+            board.target,
+            member.connected
+        )
         if (i < today) return met ? "hit" : "missed"
         if (limit) return met ? "pending" : "missed"
         return met ? "hit" : "pending"
@@ -80,7 +85,12 @@ export function memberOnPace(
         const m = member ?? { userID: "", username: "", vals: [], total: 0 }
         return !dayStates(board, m, now).includes("missed")
     }
-    return meetsTarget(board, member?.total ?? 0, paceTarget(board, now))
+    return meetsTarget(
+        board,
+        member?.total ?? 0,
+        paceTarget(board, now),
+        member?.connected
+    )
 }
 
 export type MemberStanding = {

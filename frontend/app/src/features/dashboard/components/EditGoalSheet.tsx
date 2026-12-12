@@ -1,5 +1,6 @@
-// Edit sheet for a goal: its target, minimum workout length (workouts goals),
-// required days (daily goals) and accent color, plus the delete button
+// Edit sheet for a goal: its target, workout types (workouts and calories
+// goals), minimum workout length (workouts goals), required days (daily goals)
+// and accent color, plus the delete button
 // (here rather than on the card so it can't be hit by accident). Source, metric
 // and cadence are the goal's identity on the backend, so changing those means
 // deleting the goal and creating a new one. A competition's shared goal uses it
@@ -12,7 +13,8 @@ import {
     ApiError,
     type Goal,
     type GoalColor,
-    requiredDaysOf
+    requiredDaysOf,
+    type WorkoutType
 } from "@shared/index"
 import { confirm } from "../../../ui/confirm"
 import { Sheet, SheetField } from "../../../ui/Sheet"
@@ -25,8 +27,9 @@ import {
     unitLabel,
     unitScale
 } from "../types"
-import { MinWorkoutField, takesMinWorkout } from "./MinWorkoutField"
 import { RequiredDaysField } from "./RequiredDaysField"
+import { WorkoutFilterFields } from "./WorkoutFilterFields"
+import { takesMinWorkout, takesWorkoutTypes } from "./workoutFilters"
 
 function messages(err: unknown): string[] {
     if (err instanceof ApiError) return err.messages
@@ -42,7 +45,7 @@ export function EditGoalSheet({
     onDelete
 }: {
     goal: Pick<Goal, "integration" | "metric" | "period" | "target" | "color"> &
-        Partial<Pick<Goal, "minWorkoutMin" | "requiredDays">>
+        Partial<Pick<Goal, "minWorkoutMin" | "requiredDays" | "workoutTypes">>
     /** A competition's shared goal: no color, and deleting removes it for everyone. */
     shared?: boolean
     onClose: () => void
@@ -50,12 +53,15 @@ export function EditGoalSheet({
      * [target] is in stored units (minutes of sleep, not hours). [minWorkoutMin]
      * is null when every workout counts, or for a goal that doesn't take one.
      * [requiredDays] is only meaningful for a personal daily goal.
+     * [workoutTypes] is null when every type counts, or for a goal that
+     * doesn't take them.
      */
     onSave: (
         target: number,
         color: GoalColor,
         minWorkoutMin: number | null,
-        requiredDays: number[]
+        requiredDays: number[],
+        workoutTypes: WorkoutType[] | null
     ) => Promise<void>
     onDelete: () => Promise<void>
 }) {
@@ -68,6 +74,10 @@ export function EditGoalSheet({
     const showMinWorkout = takesMinWorkout(goal.integration, goal.metric)
     const [minWorkout, setMinWorkout] = useState<number | null>(
         goal.minWorkoutMin ?? null
+    )
+    const showWorkoutTypes = takesWorkoutTypes(goal.integration, goal.metric)
+    const [workoutTypes, setWorkoutTypes] = useState<WorkoutType[] | null>(
+        goal.workoutTypes?.length ? goal.workoutTypes : null
     )
     const showDays = !shared && goal.period === "DAILY"
     const [requiredDays, setRequiredDays] = useState(requiredDaysOf(goal))
@@ -92,7 +102,8 @@ export function EditGoalSheet({
                 stored,
                 color,
                 showMinWorkout ? minWorkout : null,
-                requiredDays
+                requiredDays,
+                showWorkoutTypes ? workoutTypes : null
             )
             onClose()
         } catch (err) {
@@ -130,6 +141,7 @@ export function EditGoalSheet({
     const busy = submitting || deleting
     const editable = [
         "target",
+        ...(showWorkoutTypes ? ["workout types"] : []),
         ...(showMinWorkout ? ["minimum length"] : []),
         ...(showDays ? ["days"] : [])
     ].join(", ")
@@ -187,8 +199,14 @@ export function EditGoalSheet({
                 />
             )}
 
-            {showMinWorkout && (
-                <MinWorkoutField value={minWorkout} onChange={setMinWorkout} />
+            {showWorkoutTypes && (
+                <WorkoutFilterFields
+                    types={workoutTypes}
+                    onTypes={setWorkoutTypes}
+                    showMinWorkout={showMinWorkout}
+                    minWorkout={minWorkout}
+                    onMinWorkout={setMinWorkout}
+                />
             )}
 
             {!shared && (

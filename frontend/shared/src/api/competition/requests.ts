@@ -1,6 +1,7 @@
 import type { GoalPeriod } from "../goals/requests"
 import type { HabitColor } from "../habits/requests"
 import { request, type ApiConfig } from "../http"
+import type { WorkoutType } from "../integrations/requests"
 import type { UploadFile } from "../user/requests"
 
 /** Summary returned by list/create/join. */
@@ -36,6 +37,8 @@ export interface CompetitionGoal {
     createdAt: number
     /** Shortest workout (minutes) that counts, for a workouts goal; null counts every one. */
     minWorkoutMin?: number | null
+    /** The only workout types that count, for a workouts or calories goal; null counts every type. */
+    workoutTypes?: WorkoutType[] | null
 }
 
 export interface CompetitionDetail {
@@ -64,6 +67,11 @@ export interface CompetitionMemberWeek {
      * member joined, or the competition began, if that's this week. 0 if absent.
      */
     firstDay?: number
+    /**
+     * Whether the member has connected the goal's integration; absent means
+     * yes. Without it a limit's values are stand-in zeros, and it's missed.
+     */
+    connected?: boolean
 }
 
 /** A competition goal with every member's week of progress against it. */
@@ -75,6 +83,8 @@ export interface CompetitionGoalBoard {
     members: CompetitionMemberWeek[]
     /** Shortest workout (minutes) that counts, for a workouts goal; null counts every one. */
     minWorkoutMin?: number | null
+    /** The only workout types that count, for a workouts or calories goal; null counts every type. */
+    workoutTypes?: WorkoutType[] | null
 }
 
 /** The competition goals dashboard for one Monday-anchored week. */
@@ -116,6 +126,8 @@ export interface CreateCompetitionGoalRequest {
     target: number
     /** Only for an `apple_fitness` workouts goal: the shortest workout, in minutes, that counts. */
     minWorkoutMin?: number
+    /** Only for an `apple_fitness` workouts or calories goal: the workout types that count. Omit for every type. */
+    workoutTypes?: WorkoutType[]
 }
 
 /** GET /api/competitions — list competitions the caller is a member of. */

@@ -5,6 +5,9 @@ import api.suspendTransaction
 import api.toEntity
 import features.goals.GoalDefinition
 import features.goals.GoalPeriod
+import features.goals.encodeWorkoutTypes
+import features.goals.normalizeWorkoutTypes
+import integrations.WorkoutType
 import java.util.UUID
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
@@ -31,6 +34,9 @@ object CompetitionGoals : Table("competition_goals") {
     /** See [GoalDefinition.minWorkoutMin]. */
     val minWorkoutMin = long("min_workout_min").nullable()
 
+    /** See [GoalDefinition.workoutTypes]: a JSON array of [WorkoutType] names, or null for all. */
+    val workoutTypes = text("workout_types").nullable()
+
     override val primaryKey = PrimaryKey(competitionID, integration, metric, period)
 }
 
@@ -44,11 +50,12 @@ data class CompetitionGoal(
     override val target: Long,
     val createdAt: Long,
     override val minWorkoutMin: Long? = null,
+    override val workoutTypes: Set<WorkoutType>? = null,
 ) : GoalDefinition
 
 /**
  * Insert or replace a competition goal. Idempotent on (competition, integration, metric, period); a
- * replaced goal takes the new [target] and [minWorkoutMin].
+ * replaced goal takes the new [target], [minWorkoutMin] and [workoutTypes].
  */
 suspend fun upsertCompetitionGoal(
     competitionID: UUID,
@@ -57,6 +64,7 @@ suspend fun upsertCompetitionGoal(
     period: GoalPeriod,
     target: Long,
     minWorkoutMin: Long? = null,
+    workoutTypes: Set<WorkoutType>? = null,
 ): CompetitionGoal = suspendTransaction {
     // An existing goal keeps its createdAt, and so its place in the newest-first order.
     CompetitionGoals.upsert(onUpdateExclude = listOf(CompetitionGoals.createdAt)) {
@@ -67,6 +75,7 @@ suspend fun upsertCompetitionGoal(
         it[CompetitionGoals.target] = target
         it[CompetitionGoals.createdAt] = System.currentTimeMillis()
         it[CompetitionGoals.minWorkoutMin] = minWorkoutMin
+        it[CompetitionGoals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
     }
     CompetitionGoals.selectAll()
         .where {

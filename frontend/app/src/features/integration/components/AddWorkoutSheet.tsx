@@ -2,13 +2,18 @@
 // as an imported one, and shows as manual on the feed and in the day's workouts.
 // It needs a photo as proof, which competitors see on its card.
 
-import { useState } from "react"
-import { Image, Pressable, Text, View } from "react-native"
+import { useRef, useState } from "react"
+import { Image, Pressable, Text, TextInput, View } from "react-native"
 import { ApiError, logWorkout, useApi, type WorkoutType } from "@shared/index"
 import { useColors } from "../../../theme"
 import { Sheet, SheetField } from "../../../ui/Sheet"
-import { CameraIcon } from "../../../ui/icons"
-import { Button, ChoiceButton, ErrorList, Input } from "../../../ui/primitives"
+import { CameraIcon, CrossIcon } from "../../../ui/icons"
+import { showMenu } from "../../../ui/menu"
+import {
+    ChoiceButton,
+    ErrorList,
+    Spinner
+} from "../../../ui/primitives"
 import { jpegUpload, pickProofPhoto } from "../../common/photo"
 import { WorkoutTypePicker } from "./WorkoutTypePicker"
 
@@ -22,8 +27,6 @@ const WHEN: { label: string; ago: number }[] = [
     { label: "Yesterday", ago: 24 * HOUR_MS }
 ]
 
-const DURATIONS = [15, 30, 45, 60]
-
 const MINUTES_PER_DAY = 24 * 60
 
 const WHEN_FMT = new Intl.DateTimeFormat(undefined, {
@@ -32,16 +35,20 @@ const WHEN_FMT = new Intl.DateTimeFormat(undefined, {
     minute: "2-digit"
 })
 
+const WHOLE = /^\d+$/
+
 /**
- * The proof photo: buttons to take or choose one, then the photo itself, which
- * can be swapped or removed.
+ * The proof photo, as one area: empty, a press takes or chooses one; filled,
+ * it shows the photo, which a press replaces and the cross removes.
  */
 function ProofPhoto({
     uri,
-    onChange
+    onChange,
+    onError
 }: {
     uri: string | null
     onChange: (uri: string | null) => void
+    onError: (message: string) => void
 }) {
     const colors = useColors()
     const [busy, setBusy] = useState(false)
@@ -51,102 +58,122 @@ function ProofPhoto({
         try {
             const picked = await pickProofPhoto(source)
             if (picked) onChange(picked)
+        } catch (err) {
+            onError(
+                err instanceof Error
+                    ? `Couldn't add that photo: ${err.message}`
+                    : "Couldn't add that photo."
+            )
         } finally {
             setBusy(false)
         }
     }
 
-    if (!uri)
-        return (
-            <View className="gap-2.5 rounded-[14px] border border-dashed border-line bg-bg-sunken p-4">
-                <View className="flex-row items-center gap-2">
-                    <CameraIcon color={colors.ink2} size={18} />
-                    <Text className="flex-1 text-[14px] text-ink-2">
-                        A photo from your workout, so your competitors know it
-                        happened.
-                    </Text>
-                </View>
-                <View className="flex-row gap-2">
-                    <Button
-                        label="Take photo"
-                        size="sm"
-                        disabled={busy}
-                        onPress={() => void pick("camera")}
-                        className="flex-1"
-                    />
-                    <Button
-                        label="Choose photo"
-                        variant="line"
-                        size="sm"
-                        disabled={busy}
-                        onPress={() => void pick("library")}
-                        className="flex-1"
-                    />
-                </View>
-            </View>
-        )
+    function choose() {
+        showMenu(uri ? "Replace photo" : "Add a photo", [
+            { label: "Take photo", run: () => void pick("camera") },
+            { label: "Choose from library", run: () => void pick("library") }
+        ])
+    }
 
     return (
-        <View className="flex-row items-center gap-3">
-            <Image
-                source={{ uri }}
-                accessibilityLabel="Your proof photo"
-                style={{ width: 88, height: 88, borderRadius: 12 }}
-            />
-            <View className="flex-1 items-start gap-2">
+        <View>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                    uri ? "Replace proof photo" : "Add a proof photo"
+                }
+                accessibilityState={{ busy }}
+                disabled={busy}
+                onPress={choose}
+                style={{ height: uri ? 220 : 148 }}
+                className={`items-center justify-center overflow-hidden rounded-[16px] active:opacity-80 ${
+                    uri
+                        ? "bg-bg-sunken"
+                        : "border border-dashed border-line bg-bg-card"
+                }`}
+            >
+                {uri ? (
+                    <Image
+                        source={{ uri }}
+                        accessibilityIgnoresInvertColors
+                        accessibilityLabel="Your proof photo"
+                        style={{
+                            position: "absolute",
+                            width: "100%",
+                            height: "100%"
+                        }}
+                    />
+                ) : busy ? (
+                    <Spinner size={22} />
+                ) : (
+                    <View className="items-center gap-1.5">
+                        <CameraIcon color={colors.ink2} size={26} />
+                        <Text className="text-[15px] font-semibold text-ink">
+                            Add proof
+                        </Text>
+                    </View>
+                )}
+                {uri && busy && (
+                    <View className="absolute inset-0 items-center justify-center bg-black/40">
+                        <Spinner size={22} />
+                    </View>
+                )}
+            </Pressable>
+            {uri && !busy && (
                 <Pressable
                     accessibilityRole="button"
-                    onPress={() => void pick("camera")}
-                    disabled={busy}
-                    hitSlop={6}
-                    className="active:opacity-60"
-                >
-                    <Text className="text-[15px] font-semibold text-ink">
-                        Retake
-                    </Text>
-                </Pressable>
-                <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void pick("library")}
-                    disabled={busy}
-                    hitSlop={6}
-                    className="active:opacity-60"
-                >
-                    <Text className="text-[15px] font-semibold text-ink">
-                        Choose another
-                    </Text>
-                </Pressable>
-                <Pressable
-                    accessibilityRole="button"
+                    accessibilityLabel="Remove photo"
+                    hitSlop={8}
                     onPress={() => onChange(null)}
-                    disabled={busy}
-                    hitSlop={6}
-                    className="active:opacity-60"
+                    className="absolute right-2.5 top-2.5 h-7 w-7 items-center justify-center rounded-full bg-black/60 active:opacity-70"
                 >
-                    <Text className="text-[15px] text-coral-ink">Remove</Text>
+                    <CrossIcon color="#fff" size={13} />
                 </Pressable>
-            </View>
+            )}
         </View>
     )
 }
 
-function Choice({
+/**
+ * A number box with its unit after the number, inside the same border. A
+ * press anywhere in the box, the unit included, focuses it.
+ */
+function UnitInput({
+    unit,
     label,
-    selected,
-    onPress
+    value,
+    onChangeText,
+    placeholder
 }: {
+    unit: string
     label: string
-    selected: boolean
-    onPress: () => void
+    value: string
+    onChangeText: (text: string) => void
+    placeholder: string
 }) {
+    const colors = useColors()
+    const input = useRef<TextInput>(null)
     return (
-        <ChoiceButton
-            selected={selected}
-            onPress={onPress}
-            className="px-3.5 py-2.5"
+        <Pressable
+            accessible={false}
+            onPress={() => input.current?.focus()}
+            style={{ height: 52 }}
+            className="flex-row items-center gap-2 rounded-[14px] border border-line bg-bg-card px-4"
         >
-            <Text className="text-[15px] font-semibold text-ink">{label}</Text>
-        </ChoiceButton>
+            <TextInput
+                ref={input}
+                keyboardType="number-pad"
+                value={value}
+                onChangeText={onChangeText}
+                placeholder={placeholder}
+                placeholderTextColor={colors.ink3}
+                accessibilityLabel={label}
+                style={{ flex: 1, height: "100%", fontSize: 17 }}
+                className="text-ink"
+            />
+            <Text className="text-[15px] text-ink-3">{unit}</Text>
+        </Pressable>
     )
 }
 
@@ -158,41 +185,39 @@ export function AddWorkoutSheet({
     onCreated: () => void
 }) {
     const api = useApi()
+    const [photo, setPhoto] = useState<string | null>(null)
     const [type, setType] = useState<WorkoutType>("WEIGHTLIFTING")
     const [ago, setAgo] = useState(0)
     // Left blank rather than guessed: these feed into goals and what others see.
     const [duration, setDuration] = useState("")
     const [calories, setCalories] = useState("")
-    const [photo, setPhoto] = useState<string | null>(null)
     const [submitting, setSubmitting] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
 
     async function submit() {
-        const issues: string[] = []
-        const minutes = Number(duration)
-        if (
-            !/^\d+$/.test(duration.trim()) ||
-            minutes < 1 ||
-            minutes > MINUTES_PER_DAY
-        )
-            issues.push("Enter how many minutes it lasted.")
-        const burned = calories.trim() === "" ? 0 : Number(calories)
-        if (calories.trim() !== "" && !/^\d+$/.test(calories.trim()))
-            issues.push("Calories must be a whole number.")
-        if (!photo) issues.push("Add a photo as proof of your workout.")
-        if (issues.length || !photo) {
-            setErrors(issues)
-            return
-        }
-        setErrors([])
+        const mins = duration.trim()
+        const kcal = calories.trim()
+        const issues = [
+            !photo && "Add a photo as proof of your workout.",
+            (!WHOLE.test(mins) ||
+                Number(mins) < 1 ||
+                Number(mins) > MINUTES_PER_DAY) &&
+                "Enter how many minutes it lasted.",
+            kcal !== "" &&
+                !WHOLE.test(kcal) &&
+                "Calories must be a whole number."
+        ].filter((issue): issue is string => !!issue)
+        setErrors(issues)
+        if (issues.length || !photo) return
+
         setSubmitting(true)
         try {
             await logWorkout(
                 api,
                 {
                     type,
-                    durationMin: minutes,
-                    calories: burned,
+                    durationMin: Number(mins),
+                    calories: kcal === "" ? 0 : Number(kcal),
                     happenedAt: Date.now() - ago
                 },
                 jpegUpload(photo)
@@ -200,9 +225,11 @@ export function AddWorkoutSheet({
             onCreated()
             onClose()
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(
+                err instanceof ApiError
+                    ? err.messages
+                    : ["Check your connection and try again."]
+            )
         } finally {
             setSubmitting(false)
         }
@@ -213,72 +240,67 @@ export function AddWorkoutSheet({
             title="Log a workout"
             onClose={onClose}
             action={{
-                label: submitting ? "Saving…" : "Log workout",
-                onPress: submit,
+                label: "Log workout",
+                onPress: () => void submit(),
                 busy: submitting
             }}
         >
+            <ProofPhoto
+                uri={photo}
+                onChange={setPhoto}
+                onError={(message) => setErrors([message])}
+            />
+
             <SheetField label="Type">
                 <WorkoutTypePicker value={type} onChange={setType} />
             </SheetField>
 
-            <SheetField label="When">
+            <SheetField
+                label="When"
+                hint={WHEN_FMT.format(new Date(Date.now() - ago))}
+            >
                 <View className="flex-row flex-wrap gap-2">
                     {WHEN.map((w) => (
-                        <Choice
+                        <ChoiceButton
                             key={w.label}
-                            label={w.label}
                             selected={ago === w.ago}
                             onPress={() => setAgo(w.ago)}
-                        />
+                            className="px-3.5 py-2.5"
+                        >
+                            <Text className="text-[15px] font-semibold text-ink">
+                                {w.label}
+                            </Text>
+                        </ChoiceButton>
                     ))}
                 </View>
-                <Text className="text-[13px] text-ink-3">
-                    {WHEN_FMT.format(new Date(Date.now() - ago))}
-                </Text>
             </SheetField>
 
-            <SheetField label="Duration">
-                <View className="flex-row flex-wrap gap-2">
-                    {DURATIONS.map((d) => (
-                        <Choice
-                            key={d}
-                            label={`${d}`}
-                            selected={duration === String(d)}
-                            onPress={() => setDuration(String(d))}
+            <View className="flex-row gap-3">
+                <View className="flex-1">
+                    <SheetField label="Duration">
+                        <UnitInput
+                            unit="min"
+                            label="Duration in minutes"
+                            value={duration}
+                            onChangeText={setDuration}
+                            placeholder="0"
                         />
-                    ))}
+                    </SheetField>
                 </View>
-                <View className="flex-row items-center gap-2.5">
-                    <Input
-                        keyboardType="number-pad"
-                        value={duration}
-                        onChangeText={setDuration}
-                        placeholder="Or enter minutes"
-                        className="flex-1"
-                    />
-                    <Text className="text-[17px] text-ink-3">min</Text>
+                <View className="flex-1">
+                    <SheetField label="Calories">
+                        <UnitInput
+                            unit="kcal"
+                            label="Calories burned, optional"
+                            value={calories}
+                            onChangeText={setCalories}
+                            placeholder="Optional"
+                        />
+                    </SheetField>
                 </View>
-            </SheetField>
+            </View>
 
-            <SheetField label="Calories (optional)">
-                <View className="flex-row items-center gap-2.5">
-                    <Input
-                        keyboardType="number-pad"
-                        value={calories}
-                        onChangeText={setCalories}
-                        placeholder="Skip if you don't know"
-                        className="flex-1"
-                    />
-                    <Text className="text-[17px] text-ink-3">kcal</Text>
-                </View>
-            </SheetField>
-
-            <SheetField label="Photo">
-                <ProofPhoto uri={photo} onChange={setPhoto} />
-            </SheetField>
-
-            {errors.length > 0 && <ErrorList errors={errors} />}
+            <ErrorList errors={errors} />
         </Sheet>
     )
 }

@@ -19,15 +19,9 @@ import { MissingConnectionsCard } from "../../../features/integration/MissingCon
 import { pendingJoinCodeAtom } from "../../../features/competition/pendingJoin"
 import {
     type CompetitionRank,
+    ordinal,
     useCompetitionRanks
 } from "../../../features/competition/useCompetitionRanks"
-
-/** "1st", "2nd", "3rd", "11th". */
-function ordinal(n: number): string {
-    const tens = n % 100
-    if (tens >= 11 && tens <= 13) return `${n}th`
-    return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`
-}
 
 /** "2nd of 5" once someone's ranked, otherwise how many are in it. */
 function standing({ rank, members }: CompetitionRank): string {

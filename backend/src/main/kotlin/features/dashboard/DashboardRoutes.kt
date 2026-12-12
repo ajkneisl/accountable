@@ -10,6 +10,7 @@ import features.goals.GoalResponse
 import features.goals.competitionGoalsView
 import features.goals.goalsView
 import features.streak.DayStatus
+import features.streak.StreakDay
 import features.streak.streakHistoryView
 import features.streak.streakView
 import integrations.WorkoutResponse
@@ -41,6 +42,8 @@ data class DashboardResponse(
     val competitionGoals: List<GoalResponse>,
     val streak: Int,
     val history: List<DayStatus>,
+    /** [history] with the goals that decided each day, for explaining a streak. */
+    val historyDetail: List<StreakDay> = emptyList(),
     val competitions: List<CompetitionSummary>,
     /** Detail for the first competition (the one the sidebar/dashboard highlight), or null. */
     val topCompetition: CompetitionDetailResponse?,
@@ -63,7 +66,7 @@ private val DASHBOARD_ROUTE: suspend RoutingContext.() -> Unit = {
         val goals = async { goalsView(userID) }
         val competitionGoals = async { competitionGoalsView(userID) }
         val streak = async { streakView(userID).streak }
-        val history = async { streakHistoryView(userID, HISTORY_DAYS).days }
+        val history = async { streakHistoryView(userID, HISTORY_DAYS) }
         val competitions = async { competitionsView(userID) }
         val workouts = async { workoutsForDay(userID, now) }
         val integrations = async { integrationsView(userID) }
@@ -79,7 +82,8 @@ private val DASHBOARD_ROUTE: suspend RoutingContext.() -> Unit = {
                 goals = goals.await(),
                 competitionGoals = competitionGoals.await(),
                 streak = streak.await(),
-                history = history.await(),
+                history = history.await().days,
+                historyDetail = history.await().detail,
                 competitions = comps,
                 topCompetition = topCompetition,
                 workouts = workouts.await(),

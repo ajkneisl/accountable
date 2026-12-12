@@ -1,11 +1,14 @@
 // Goal streak: the headline figure for the dashboard's Goals card, and the full
-// count + recent-days strip for the Goals tab.
+// card for the Goals tab: the count, the recent-days strip, and why a day
+// counted or broke the streak.
 
+import { useState } from "react"
 import { Alert, Pressable, Text, View } from "react-native"
-import type { DayStatus } from "@shared/index"
+import type { DayStatus, StreakDay, StreakDayGoal } from "@shared/index"
 import { Palette, useColors } from "../../../theme"
-import { InfoIcon } from "../../../ui/icons"
+import { CheckIcon, CrossIcon, InfoIcon } from "../../../ui/icons"
 import { Mono } from "../../../ui/primitives"
+import { formatAmount, integrationVisual, isLimit, unitLabel } from "../types"
 import { CardFigure } from "./CardFigure"
 
 const STREAK_EXPLANATION =
@@ -56,21 +59,92 @@ function dotStyle(colors: Palette, s: DayStatus, isToday: boolean) {
     }
 }
 
+/** Default day to explain: why the streak broke if it's at 0, else the last day that counted. */
+function defaultDay(streak: number, days: { status: DayStatus }[]): number {
+    const today = days.length - 1
+    for (let i = today - 1; i >= 0; i--) {
+        const s = days[i].status
+        if (streak === 0 ? s === "MISS" : s !== "NONE") return i
+    }
+    return today
+}
+
+/** "Missed", "Every goal hit", "In progress"…: what [day] came to. */
+function verdict(status: DayStatus, isToday: boolean): string {
+    if (status === "NONE") return "Nothing due"
+    if (status === "MISS") return isToday ? "In progress" : "Missed"
+    return "Every goal hit"
+}
+
+function dayLabel(date: number, isToday: boolean): string {
+    if (isToday) return "Today"
+    return new Date(date).toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric"
+    })
+}
+
+/** One goal's result on the explained day: "GitHub commits    2 / 5  ✕". */
+function GoalResult({ goal }: { goal: StreakDayGoal }) {
+    const colors = useColors()
+    const source = integrationVisual(goal.integration).sourceLabel
+    const unit = unitLabel(goal.integration, goal.metric)
+    const amount = (v: number) => formatAmount(goal.integration, goal.metric, v)
+    const limit = isLimit(goal.integration, goal.metric) ? "≤ " : ""
+    return (
+        <View className="flex-row items-center gap-3">
+            <Text numberOfLines={1} className="flex-1 text-[14px] text-ink-2">
+                {source} {unit}
+                {goal.period === "WEEKLY" && (
+                    <Text className="text-ink-3"> · that week</Text>
+                )}
+            </Text>
+            <Mono
+                className={`text-[14px] ${goal.met ? "text-ink-3" : "text-ink"}`}
+            >
+                {amount(goal.value)} / {limit}
+                {amount(goal.target)}
+            </Mono>
+            {goal.met ? (
+                <CheckIcon color={colors.ink3} size={14} />
+            ) : (
+                <CrossIcon color={colors.coral} size={14} />
+            )}
+        </View>
+    )
+}
+
 /**
- * The Goals tab's streak: the current run, with an info button explaining how
- * days count, over a strip of the recent days.
+ * The Goals tab's streak: the current run and a strip of the recent days.
+ * Below the strip, one day is explained by the goals that decided it, missed
+ * ones first; tapping a day picks it. It starts on why the streak broke if
+ * it's at 0, or the last day that counted otherwise.
  */
 export function StreakSection({
     streak,
-    history
+    history,
+    detail
 }: {
     streak: number
     history: DayStatus[]
+    /** [history] with each day's goals; absent from older servers. */
+    detail?: StreakDay[]
 }) {
     const colors = useColors()
+    const days = detail?.length === history.length ? detail : undefined
+    const [picked, setPicked] = useState<number | null>(null)
+    const selected = days
+        ? Math.min(picked ?? defaultDay(streak, days), days.length - 1)
+        : null
+    const day = selected !== null && days ? days[selected] : null
+    const isToday = selected === history.length - 1
+    const goals = day
+        ? [...day.goals].sort((a, b) => Number(a.met) - Number(b.met))
+        : []
 
     return (
-        <View className="gap-3">
+        <View className="gap-4">
             <View className="flex-row items-center justify-between">
                 <View className="flex-row items-baseline gap-1.5">
                     <Mono className="text-[28px] font-bold text-ink">
@@ -87,21 +161,63 @@ export function StreakSection({
                     <InfoIcon color={colors.ink3} size={16} />
                 </Pressable>
             </View>
-            <View
-                className="flex-row items-center gap-1"
-                accessibilityLabel={`Last ${history.length} days`}
-            >
+
+            <View className="flex-row gap-1">
                 {history.map((s, i) => (
-                    <View
+                    <Pressable
                         key={i}
-                        style={[
-                            { height: 10, borderRadius: 3 },
-                            dotStyle(colors, s, i === history.length - 1)
-                        ]}
-                        className="flex-1"
-                    />
+                        disabled={!days}
+                        onPress={() => setPicked(i)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: i === selected }}
+                        accessibilityLabel={
+                            days
+                                ? `${dayLabel(days[i].date, i === history.length - 1)}: ${verdict(s, i === history.length - 1)}`
+                                : undefined
+                        }
+                        hitSlop={{ top: 8, bottom: 8 }}
+                        className="flex-1 items-center gap-1.5"
+                    >
+                        <View
+                            style={[
+                                {
+                                    height: 10,
+                                    borderRadius: 3,
+                                    alignSelf: "stretch"
+                                },
+                                dotStyle(colors, s, i === history.length - 1)
+                            ]}
+                        />
+                        <View
+                            style={{
+                                height: 4,
+                                width: 4,
+                                borderRadius: 2,
+                                backgroundColor:
+                                    i === selected ? colors.ink : "transparent"
+                            }}
+                        />
+                    </Pressable>
                 ))}
             </View>
+
+            {day && (
+                <View className="gap-2">
+                    <Text className="text-[13px] text-ink-3">
+                        <Text className="font-semibold text-ink-2">
+                            {dayLabel(day.date, isToday)}
+                        </Text>
+                        {" · "}
+                        {verdict(day.status, isToday)}
+                    </Text>
+                    {goals.map((g) => (
+                        <GoalResult
+                            key={`${g.integration}:${g.metric}:${g.period}`}
+                            goal={g}
+                        />
+                    ))}
+                </View>
+            )}
         </View>
     )
 }

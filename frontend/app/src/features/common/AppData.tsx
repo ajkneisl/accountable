@@ -18,10 +18,12 @@ import {
     type CompetitionDetail,
     type CompetitionSummary,
     type DayStatus,
+    type StreakDay,
     type Goal,
     type GoalColor,
     type IntegrationStatus,
     type Workout,
+    type WorkoutType,
     deleteGoal,
     getDashboard,
     updateGoal,
@@ -29,7 +31,10 @@ import {
 } from "@shared/index"
 import { AddWorkoutSheet } from "../integration/components/AddWorkoutSheet"
 import { EditGoalSheet } from "../dashboard/components/EditGoalSheet"
-import { takesMinWorkout } from "../dashboard/components/MinWorkoutField"
+import {
+    takesMinWorkout,
+    takesWorkoutTypes
+} from "../dashboard/components/workoutFilters"
 import { NewGoalSheet } from "../dashboard/components/NewGoalSheet"
 import { goalKey } from "../dashboard/types"
 
@@ -39,6 +44,8 @@ export interface DashboardData {
     competitionGoals: Goal[]
     streak: number
     history: DayStatus[]
+    /** {@link history} with the goals that decided each day. */
+    historyDetail?: StreakDay[]
     competitions: CompetitionSummary[]
     topCompetition: CompetitionDetail | null
     workouts: Workout[]
@@ -132,7 +139,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             target: number,
             color: GoalColor,
             minWorkoutMin: number | null,
-            requiredDays: number[]
+            requiredDays: number[],
+            workoutTypes: WorkoutType[] | null
         ) => {
             const updated = await updateGoal(
                 api,
@@ -145,6 +153,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                     // 0 removes a minimum; other goals don't have one to change.
                     ...(takesMinWorkout(goal.integration, goal.metric)
                         ? { minWorkoutMin: minWorkoutMin ?? 0 }
+                        : {}),
+                    // Empty counts every type again.
+                    ...(takesWorkoutTypes(goal.integration, goal.metric)
+                        ? { workoutTypes: workoutTypes ?? [] }
                         : {}),
                     ...(goal.period === "DAILY" ? { requiredDays } : {})
                 }
@@ -213,13 +225,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                     key={goalKey(editing)}
                     goal={editing}
                     onClose={closeEditGoal}
-                    onSave={(target, color, minWorkoutMin, requiredDays) =>
+                    onSave={(
+                        target,
+                        color,
+                        minWorkoutMin,
+                        requiredDays,
+                        workoutTypes
+                    ) =>
                         saveGoal(
                             editing,
                             target,
                             color,
                             minWorkoutMin,
-                            requiredDays
+                            requiredDays,
+                            workoutTypes
                         )
                     }
                     onDelete={() => removeGoal(editing)}

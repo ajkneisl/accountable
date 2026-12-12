@@ -1,5 +1,7 @@
 // Goals — the goal streak and every goal with its progress for the week, followed by the
-// goals of the user's competitions, grouped under a heading per competition that opens it.
+// goals of the user's competitions, grouped under a heading per competition. The heading rolls
+// its goals up into a one-line summary (remembered across launches; with more than one
+// competition they start rolled up), and its link opens it.
 // One week heading above the cards picks the week for all of them.
 // Data comes from the AppDataProvider mounted above the tabs.
 // The pencil in the top right toggles edit mode, which gives each of the user's own goals an
@@ -7,7 +9,7 @@
 // competition, so in edit mode the heading of one the user owns leads there instead.
 
 import { useState } from "react"
-import { Pressable, Text, View } from "react-native"
+import { LayoutAnimation, Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
 import { useAtomValue } from "jotai"
 import type { Goal, GoalCompetition } from "@shared/index"
@@ -20,8 +22,10 @@ import { MissingConnectionsCard } from "../../../features/integration/MissingCon
 import {
     formatWeekRange,
     goalKey,
-    localWeekStart
+    localWeekStart,
+    meetsTarget
 } from "../../../features/dashboard/types"
+import { useRolledUp } from "../../../features/dashboard/useRolledUp"
 import { EmptyState } from "../../../ui/EmptyState"
 import { LoadError } from "../../../ui/LoadError"
 import { EditModeButton } from "../../../ui/EditModeButton"
@@ -54,60 +58,103 @@ function byCompetition(
 }
 
 /**
- * Heading over a competition's goals: the competition's icon and name, and
- * the whole row opens it. With [edit] — edit mode, on a competition the user
- * owns — it opens the competition's goals ready to edit.
+ * Heading over a competition's goals: a roll-up toggle with the competition's
+ * icon and name, and on the right a link that opens it. Rolled up, the heading
+ * says how its goals stand instead. With [edit] — edit mode, on a competition
+ * the user owns — the link opens the competition's goals ready to edit.
  */
 function CompetitionHeading({
     competition,
-    edit
+    goals,
+    offset,
+    edit,
+    rolledUp,
+    onToggle
 }: {
     competition: GoalCompetition
+    goals: Goal[]
+    /** The week shown; only this week's standing is in hand for the summary. */
+    offset: number
     edit: boolean
+    rolledUp: boolean
+    onToggle: () => void
 }) {
     const colors = useColors()
     const action = edit ? "Edit in Competition" : "Open"
+    const met = goals.filter((g) =>
+        meetsTarget(g, g.progress, g.target, g.connected)
+    )
+    const summary =
+        offset === 0
+            ? `${met.length} of ${goals.length} met`
+            : `${goals.length} goal${goals.length === 1 ? "" : "s"}`
     return (
-        <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={
-                edit
-                    ? `Edit goals in competition ${competition.name}`
-                    : `Open competition ${competition.name}`
-            }
-            onPress={() =>
-                router.push({
-                    pathname: "/competition/[id]",
-                    params: edit
-                        ? { id: competition.id, edit: "1" }
-                        : { id: competition.id }
-                })
-            }
-            hitSlop={8}
-            className="flex-row items-center gap-2 px-1 active:opacity-60"
-        >
-            <CompetitionIcon
-                id={competition.id}
-                name={competition.name}
-                icon={competition.icon}
-                pictureVersion={competition.pictureVersion}
-                size={24}
-            />
-            <Text
-                numberOfLines={1}
-                className="flex-1 text-[17px] font-semibold tracking-tight text-ink"
+        <View className="flex-row items-center gap-3 px-1">
+            <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: !rolledUp }}
+                accessibilityLabel={`${competition.name} goals, ${summary}`}
+                onPress={onToggle}
+                hitSlop={8}
+                className="flex-1 flex-row items-center gap-2 active:opacity-60"
             >
-                {competition.name}
-            </Text>
-            <Text
-                className={`text-[13px] font-medium ${
-                    edit ? "text-ink" : "text-ink-3"
-                }`}
+                <View
+                    style={{
+                        transform: [{ rotate: rolledUp ? "0deg" : "90deg" }]
+                    }}
+                >
+                    <ChevronIcon color={colors.ink3} size={16} />
+                </View>
+                <CompetitionIcon
+                    id={competition.id}
+                    name={competition.name}
+                    icon={competition.icon}
+                    pictureVersion={competition.pictureVersion}
+                    size={24}
+                />
+                <Text
+                    numberOfLines={1}
+                    className="flex-shrink text-[17px] font-semibold tracking-tight text-ink"
+                >
+                    {competition.name}
+                </Text>
+                {rolledUp && (
+                    <Text
+                        numberOfLines={1}
+                        className="flex-shrink-0 text-[13px] text-ink-3"
+                    >
+                        {summary}
+                    </Text>
+                )}
+            </Pressable>
+            <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={
+                    edit
+                        ? `Edit goals in competition ${competition.name}`
+                        : `Open competition ${competition.name}`
+                }
+                onPress={() =>
+                    router.push({
+                        pathname: "/competition/[id]",
+                        params: edit
+                            ? { id: competition.id, edit: "1" }
+                            : { id: competition.id }
+                    })
+                }
+                hitSlop={8}
+                className="flex-row items-center gap-0.5 active:opacity-60"
             >
-                {action}
-            </Text>
-            <ChevronIcon color={colors.ink3} size={16} />
-        </Pressable>
+                <Text
+                    className={`text-[13px] font-medium ${
+                        edit ? "text-ink" : "text-ink-3"
+                    }`}
+                >
+                    {action}
+                </Text>
+                <ChevronIcon color={colors.ink3} size={16} />
+            </Pressable>
+        </View>
     )
 }
 
@@ -132,6 +179,9 @@ export default function Goals() {
     const editMode = editing && canEdit
     // The week every card shows: 0 = this week, 1 = last week, …
     const [offset, setOffset] = useState(0)
+    // Competitions whose goals are rolled up under their heading. With more
+    // than one, they start rolled up so the page isn't a wall of cards.
+    const [isRolledUp, toggleRolledUp] = useRolledUp(groups.length > 1)
 
     return (
         <Screen
@@ -177,6 +227,7 @@ export default function Goals() {
                     <StreakSection
                         streak={data.streak}
                         history={data.history}
+                        detail={data.historyDetail}
                     />
                 </Card>
             )}
@@ -210,17 +261,28 @@ export default function Goals() {
                 <View key={competition.id} className="mt-2 gap-3">
                     <CompetitionHeading
                         competition={competition}
+                        goals={goals}
+                        offset={offset}
                         edit={editMode && owned.has(competition.id)}
+                        rolledUp={isRolledUp(competition.id)}
+                        onToggle={() => {
+                            LayoutAnimation.configureNext(
+                                LayoutAnimation.Presets.easeInEaseOut
+                            )
+                            toggleRolledUp(competition.id)
+                        }}
                     />
-                    <View className="gap-5">
-                        {goals.map((g) => (
-                            <GoalCard
-                                key={goalKey(g)}
-                                goal={g}
-                                offset={offset}
-                            />
-                        ))}
-                    </View>
+                    {!isRolledUp(competition.id) && (
+                        <View className="gap-5">
+                            {goals.map((g) => (
+                                <GoalCard
+                                    key={goalKey(g)}
+                                    goal={g}
+                                    offset={offset}
+                                />
+                            ))}
+                        </View>
+                    )}
                 </View>
             ))}
         </Screen>

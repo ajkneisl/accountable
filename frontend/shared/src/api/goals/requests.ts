@@ -1,5 +1,6 @@
 import type { HabitColor } from "../habits/requests"
 import { request, type ApiConfig } from "../http"
+import type { WorkoutType } from "../integrations/requests"
 
 export type GoalPeriod = "DAILY" | "WEEKLY"
 
@@ -32,6 +33,13 @@ export interface Goal {
     minWorkoutMin?: number | null
     /** Weekdays the goal is due, 0 = Monday … 6 = Sunday. Absent means every day. */
     requiredDays?: number[] | null
+    /** For a workouts or calories goal, the only workout types that count; null counts every type. */
+    workoutTypes?: WorkoutType[] | null
+    /**
+     * Whether the user has connected the goal's integration; absent means yes.
+     * Without it a limit's values are stand-in zeros, and it counts as missed.
+     */
+    connected?: boolean
 }
 
 /** The competition a {@link Goal} comes from. */
@@ -53,6 +61,8 @@ export interface CreateGoalRequest {
     minWorkoutMin?: number
     /** Only for a daily goal: the weekdays it's due, 0 = Monday. Omit for every day. */
     requiredDays?: number[]
+    /** Only for an `apple_fitness` workouts or calories goal: the workout types that count. Omit for every type. */
+    workoutTypes?: WorkoutType[]
 }
 
 /** Fields to change on a goal; omitted ones are left as they are. */
@@ -63,6 +73,8 @@ export interface UpdateGoalRequest {
     minWorkoutMin?: number
     /** Weekdays a daily goal is due, 0 = Monday. */
     requiredDays?: number[]
+    /** Workout types that count toward a workouts or calories goal; empty counts every type again. */
+    workoutTypes?: WorkoutType[]
 }
 
 /** One Monday-anchored week of a goal's metric, returned by {@link getGoalWeek}. */

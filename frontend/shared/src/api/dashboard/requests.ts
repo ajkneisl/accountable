@@ -2,7 +2,7 @@ import type { CompetitionDetail, CompetitionSummary } from "../competition/reque
 import type { Goal } from "../goals/requests"
 import { request, type ApiConfig } from "../http"
 import type { IntegrationStatus, Workout } from "../integrations/requests"
-import type { DayStatus } from "../streak/requests"
+import type { DayStatus, StreakDay } from "../streak/requests"
 
 /**
  * Everything the dashboard renders, in one payload — returned by {@link getDashboard} so the client
@@ -14,6 +14,8 @@ export interface DashboardResponse {
     competitionGoals: Goal[]
     streak: number
     history: DayStatus[]
+    /** {@link history} with the goals that decided each day. Absent from older servers. */
+    historyDetail?: StreakDay[]
     competitions: CompetitionSummary[]
     topCompetition: CompetitionDetail | null
     workouts: Workout[]

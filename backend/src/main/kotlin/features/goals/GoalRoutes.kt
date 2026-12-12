@@ -7,6 +7,7 @@ import features.competition.competitionsFor
 import features.competition.goalsForCompetition
 import features.competition.isMember
 import features.habits.HabitColor
+import integrations.WorkoutType
 import integrations.api.Integrations
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -38,6 +39,8 @@ import user.zoneOf
  *   counts toward it. Omit to count every workout.
  * @param requiredDays For a daily goal, the weekdays it's due (0 = Monday … 6 = Sunday). Omit for
  *   every day.
+ * @param workoutTypes For an `apple_fitness` workouts or calories goal, the only workout types that
+ *   count toward it. Omit to count every type.
  */
 @Serializable
 data class CreateGoalRequest(
@@ -47,6 +50,7 @@ data class CreateGoalRequest(
     val target: Long,
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int>? = null,
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /**
@@ -58,6 +62,7 @@ data class CreateGoalRequest(
  * @param minWorkoutMin New shortest workout (minutes) that counts toward a workouts goal; 0 removes
  *   the minimum.
  * @param requiredDays New weekdays a daily goal is due (0 = Monday … 6 = Sunday).
+ * @param workoutTypes New workout types that count toward a workout goal; empty counts every type.
  */
 @Serializable
 data class UpdateGoalRequest(
@@ -65,6 +70,7 @@ data class UpdateGoalRequest(
     val color: HabitColor? = null,
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int>? = null,
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /**
@@ -85,6 +91,9 @@ data class UpdateGoalRequest(
  * @param competition The competition this goal belongs to, or null for a personal goal.
  * @param minWorkoutMin Shortest workout that counts, for a workouts goal; null counts every one.
  * @param requiredDays Weekdays the goal is due, 0 = Monday. All seven unless a daily goal narrows it.
+ * @param workoutTypes Workout types that count, for a workout goal; null counts every type.
+ * @param connected Whether the user has connected [integration]. Without it a limit goal's values
+ *   are stand-in zeros, and it counts as missed (see [isMet]).
  */
 @Serializable
 data class GoalResponse(
@@ -102,6 +111,8 @@ data class GoalResponse(
     val competition: GoalCompetition? = null,
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int> = daysIn(EVERY_DAY),
+    val workoutTypes: List<WorkoutType>? = null,
+    val connected: Boolean = true,
 )
 
 /**
@@ -150,6 +161,23 @@ fun validateMinWorkout(integration: String, metric: String, minWorkoutMin: Long?
     }
 }
 
+/**
+ * 400 unless [types] is absent, or a non-empty list on a workouts or calories goal. Shared with
+ * competitions. Pass [allowEmpty] where an empty list means "every type again".
+ */
+fun validateWorkoutTypes(
+    integration: String,
+    metric: String,
+    types: List<WorkoutType>?,
+    allowEmpty: Boolean = false,
+) {
+    if (types == null) return
+    if (!takesWorkoutTypes(integration, metric)) {
+        Error.text("workout types only apply to workout and calorie goals")
+    }
+    if (types.isEmpty() && !allowEmpty) Error.text("pick at least one workout type")
+}
+
 /** 400 unless [days] is absent, or a non-empty set of weekdays on a daily goal. */
 private fun validateRequiredDays(period: GoalPeriod, days: List<Int>?) {
     if (days == null) return
@@ -167,6 +195,7 @@ private val GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     if (req.target <= 0) Error.text("target must be positive")
     validateMinWorkout(req.integration, req.metric, req.minWorkoutMin)
     validateRequiredDays(req.period, req.requiredDays)
+    validateWorkoutTypes(req.integration, req.metric, req.workoutTypes)
 
     val goal =
         upsertGoal(
@@ -177,6 +206,7 @@ private val GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             req.target,
             req.minWorkoutMin,
             req.requiredDays?.let(::dayMask) ?: EVERY_DAY,
+            req.workoutTypes?.toSet(),
         )
     Cache.invalidateUser(userID)
     call.respond(buildGoalResponse(userID, goal, System.currentTimeMillis(), zoneOf(userID)))
@@ -251,6 +281,8 @@ private suspend fun buildGoalResponse(
         competition = competition,
         minWorkoutMin = goal.minWorkoutMin,
         requiredDays = daysIn(goal.requiredDays),
+        workoutTypes = goal.workoutTypes?.sorted(),
+        connected = goal.integration in connectedIntegrations(userID),
     )
 }
 
@@ -293,18 +325,25 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
 
 /**
  * PATCH /api/goals/{integration}/{metric}/{period} — change a goal's target, color, minimum workout
- * length and/or required days; responds with the updated goal.
+ * length, required days and/or workout types; responds with the updated goal.
  */
 private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val (integration, metric, period) = call.goalPath()
     val req = call.receive<UpdateGoalRequest>()
-    if (req.target == null && req.color == null && req.minWorkoutMin == null && req.requiredDays == null) {
+    if (
+        req.target == null &&
+            req.color == null &&
+            req.minWorkoutMin == null &&
+            req.requiredDays == null &&
+            req.workoutTypes == null
+    ) {
         Error.text("nothing to update")
     }
     if (req.target != null && req.target <= 0) Error.text("target must be positive")
     if (req.minWorkoutMin != 0L) validateMinWorkout(integration, metric, req.minWorkoutMin)
     validateRequiredDays(period, req.requiredDays)
+    validateWorkoutTypes(integration, metric, req.workoutTypes, allowEmpty = true)
 
     val updated =
         updateGoal(
@@ -316,6 +355,7 @@ private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
             req.color,
             req.minWorkoutMin,
             req.requiredDays?.let(::dayMask),
+            req.workoutTypes?.toSet(),
         )
     if (!updated) Error.notFound("goal")
     Cache.invalidateUser(userID)

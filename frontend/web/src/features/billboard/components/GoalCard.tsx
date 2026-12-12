@@ -48,7 +48,7 @@ export function GoalCard({
     const today = localWeekday()
     const dueDays = requiredDaysOf(goal).filter((d) => d <= today)
     const daysHit = dueDays.filter((d) =>
-        meetsTarget(goal, goal.weekVals[d] ?? 0, goal.target)
+        meetsTarget(goal, goal.weekVals[d] ?? 0, goal.target, goal.connected)
     ).length
 
     // Where a weekly total should be by now: the target spread over the days

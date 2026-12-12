@@ -176,7 +176,7 @@ export function GoalCard({
     )
     const dueVals = dueDays.map((d) => vals[d] ?? 0)
     const daysHit = dueVals.filter((v) =>
-        meetsTarget(goal, v, goal.target)
+        meetsTarget(goal, v, goal.target, goal.connected)
     ).length
     const headline =
         day !== null
@@ -196,7 +196,7 @@ export function GoalCard({
     const pace =
         offset !== 0 ? weeklyTarget : (weeklyTarget * daysOver) / (7 - firstDay)
     const weekPct = Math.round((total / Math.max(1, weeklyTarget)) * 100)
-    const onPace = meetsTarget(goal, total, pace)
+    const onPace = meetsTarget(goal, total, pace, goal.connected)
 
     // Noon, so a DST change can't tip the label onto the neighbouring day.
     const dayLabel =

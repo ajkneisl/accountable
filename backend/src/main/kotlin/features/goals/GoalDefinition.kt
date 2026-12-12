@@ -1,6 +1,9 @@
 package features.goals
 
+import integrations.WorkoutType
 import java.time.DayOfWeek
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.json.Json
 
 /** A [GoalDefinition.requiredDays] mask with all seven days set. */
 const val EVERY_DAY = 0b1111111
@@ -24,6 +27,13 @@ interface GoalDefinition {
         get() = null
 
     /**
+     * For a workouts or workout-calories goal, the only workout types that count toward it; null
+     * counts every type.
+     */
+    val workoutTypes: Set<WorkoutType>?
+        get() = null
+
+    /**
      * The weekdays a daily goal has to be met on, one bit per day with Monday lowest. On other days
      * nothing is due: they neither break a streak nor add to one.
      */
@@ -34,6 +44,37 @@ interface GoalDefinition {
 /** Whether this goal is due on [day]. A weekly goal isn't tied to particular days, so always. */
 fun GoalDefinition.isRequiredOn(day: DayOfWeek): Boolean =
     period != GoalPeriod.DAILY || requiredDays and (1 shl (day.value - 1)) != 0
+
+/** Whether goals on this metric can be narrowed to some [WorkoutType]s. */
+fun takesWorkoutTypes(integration: String, metric: String): Boolean =
+    integration == "apple_fitness" && (metric == "workouts" || metric == "calories")
+
+/**
+ * Whether this goal counts only some of the workouts its metric would: a workouts goal with a
+ * minimum length, or a workout goal limited to some types. The day rollup counts every workout, so
+ * such a goal's progress is counted from the workouts themselves.
+ */
+val GoalDefinition.filtersWorkouts: Boolean
+    get() =
+        integration == "apple_fitness" &&
+            ((metric == "workouts" && minWorkoutMin != null) ||
+                (takesWorkoutTypes(integration, metric) && workoutTypes != null))
+
+/** Whether a workout of [type] lasting [durationMin] counts toward this workout goal. */
+fun GoalDefinition.countsWorkout(type: WorkoutType, durationMin: Long): Boolean =
+    workoutTypes?.contains(type) != false &&
+        (metric != "workouts" || durationMin >= (minWorkoutMin ?: 0L))
+
+/**
+ * [types] as a goal stores them: null when absent or naming every type, which is the same as no
+ * limit, and keeps counting types added later.
+ */
+fun normalizeWorkoutTypes(types: Collection<WorkoutType>?): Set<WorkoutType>? =
+    types?.toSet()?.takeIf { it.size < WorkoutType.entries.size }
+
+/** [types] as the JSON a `workout_types` column holds, or null for none. */
+fun encodeWorkoutTypes(types: Set<WorkoutType>?): String? =
+    types?.let { Json.encodeToString(SetSerializer(WorkoutType.serializer()), it.sorted().toSet()) }
 
 /** [days] (0 = Monday … 6 = Sunday) as a [GoalDefinition.requiredDays] mask. */
 fun dayMask(days: List<Int>): Int = days.fold(0) { mask, day -> mask or (1 shl day) }

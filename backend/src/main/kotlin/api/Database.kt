@@ -107,6 +107,8 @@ fun initDb() {
         exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS required_days INTEGER NOT NULL DEFAULT 127")
         exec("ALTER TABLE habits ADD COLUMN IF NOT EXISTS required_days INTEGER NOT NULL DEFAULT 127")
         exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS min_workout_min BIGINT")
+        exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS workout_types TEXT")
+        exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS workout_types TEXT")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS color VARCHAR(16)")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS feed_details BOOLEAN NOT NULL DEFAULT TRUE")
         exec("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_token VARCHAR(128) UNIQUE")

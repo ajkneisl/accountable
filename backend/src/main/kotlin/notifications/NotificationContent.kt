@@ -12,6 +12,8 @@ import features.goals.METERS_PER_MILE
 import features.goals.GoalDefinition
 import features.goals.GoalDirection
 import features.goals.GoalPeriod
+import features.goals.countsWorkout
+import features.goals.connectedIntegrations
 import features.goals.currentWindow
 import features.goals.direction
 import features.goals.goalsFor
@@ -74,7 +76,11 @@ suspend fun goalsStatus(userID: UUID, now: Long): Push? {
     val habitsLeft = habitsLeftToday(userID, habits, now, zone).map { it.first }
 
     val weekday = today.value - 1
-    val behind = goals.mapNotNull { goal -> shortfall(goal, progressFor(userID, goal, now), weekday) }
+    val connected = connectedIntegrations(userID)
+    val behind =
+        goals.mapNotNull { goal ->
+            shortfall(goal, progressFor(userID, goal, now), weekday, goal.integration in connected)
+        }
     val (toGo, offTrack) = behind.partition { it.fixable }
 
     val body =
@@ -112,7 +118,8 @@ suspend fun streakRisk(userID: UUID, now: Long): Push? {
     val today = Instant.ofEpochMilli(now).atZone(zone).dayOfWeek
     val daily = goals.filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(today) }
     if (daily.isNotEmpty()) {
-        val unmet = daily.filterNot { it.isMet(progressFor(userID, it, now)) }
+        val connected = connectedIntegrations(userID)
+        val unmet = daily.filterNot { it.isMet(progressFor(userID, it, now), it.integration in connected) }
         val fixable = unmet.isNotEmpty() && unmet.all(::fixableToday)
         // Today is unfinished, so this is the run ending yesterday.
         val streak = if (fixable) currentStreak(userID, goals, now) else 0
@@ -145,8 +152,8 @@ suspend fun competitionRecaps(userID: UUID, now: Long): List<Push> =
         if (goals.isEmpty() || members.size < 2) return@mapNotNull null
 
         val placing =
-            placingOf(competition, goals, userID, now, weeksAgo = 1) { goal, vals, firstDay ->
-                goal.metWeek(vals, firstDay)
+            placingOf(competition, goals, userID, now, weeksAgo = 1) { goal, vals, firstDay, connected ->
+                goal.metWeek(vals, firstDay, connected)
             }
         val (me, rank, size, tiedWith, leader) = placing
         val hit = "${me.hits} of ${goals.size} goals hit"
@@ -175,8 +182,8 @@ suspend fun competitionStandings(userID: UUID, now: Long): Push? {
             val goals = goalsForCompetition(competition.id)
             if (goals.isEmpty() || membersOf(competition.id).size < 2) return@mapNotNull null
             val placing =
-                placingOf(competition, goals, userID, now, weeksAgo = 0) { goal, vals, firstDay ->
-                    goal.onPace(vals, weekday, firstDay)
+                placingOf(competition, goals, userID, now, weeksAgo = 0) { goal, vals, firstDay, connected ->
+                    goal.onPace(vals, weekday, firstDay, connected)
                 }
             Triple(competition, goals.size, placing)
         }
@@ -227,8 +234,8 @@ suspend fun workoutProgress(userID: UUID, added: List<ImportedWorkout>, now: Lon
             .filter { it.integration == "apple_fitness" && it.isRequiredOn(today) }
             .filter { goal ->
                 when (goal.metric) {
-                    "workouts" -> todays.any { it.durationMin >= (goal.minWorkoutMin ?: 0) }
-                    "calories" -> todays.any { it.calories > 0 }
+                    "workouts" -> todays.any { goal.countsWorkout(it.type, it.durationMin) }
+                    "calories" -> todays.any { it.calories > 0 && goal.countsWorkout(it.type, it.durationMin) }
                     else -> false
                 }
             }
@@ -397,7 +404,8 @@ private suspend fun placingOf(
     userID: UUID,
     now: Long,
     weeksAgo: Int,
-    hit: (GoalDefinition, List<Long>, Int) -> Boolean,
+    /** Whether a goal counts for a member: its goal, their week, their first day, and whether they connected its integration. */
+    hit: (GoalDefinition, List<Long>, Int, Boolean) -> Boolean,
 ): Placing {
     val standings =
         competitionDetailView(competition)
@@ -408,7 +416,11 @@ private suspend fun placingOf(
                 val (weekStart, _) = weekWindow(now, zone, weeksAgo)
                 val firstDay =
                     firstCountedDay(weekStart, maxOf(competition.createdAt, member.joinedAt), zone)
-                val hits = goals.count { hit(it, weekValues(id, it, weekStart, zone), firstDay) }
+                val connected = connectedIntegrations(id)
+                val hits =
+                    goals.count {
+                        hit(it, weekValues(id, it, weekStart, zone), firstDay, it.integration in connected)
+                    }
                 Standing(member.username, id == userID, hits, member.streak)
             }
             .sortedWith(compareByDescending<Standing> { it.hits }.thenByDescending { it.streak })
@@ -438,14 +450,15 @@ private data class Shortfall(val text: String, val fixable: Boolean)
  * Monday, for a weekly goal's pace: the target spread over the days already over (for a limit, the
  * days through today).
  */
-private fun shortfall(goal: GoalDefinition, progress: Long, weekday: Int): Shortfall? {
+private fun shortfall(goal: GoalDefinition, progress: Long, weekday: Int, connected: Boolean): Shortfall? {
     if (goal.period == GoalPeriod.DAILY) {
-        if (goal.isMet(progress)) return null
+        if (goal.isMet(progress, connected)) return null
         return if (fixableToday(goal)) Shortfall(left(goal, goal.target - progress, today = true), true)
         else Shortfall(label(goal), false)
     }
     if (goal.direction == GoalDirection.AT_MOST) {
-        return if (progress * 7 <= goal.target * (weekday + 1)) null else Shortfall(label(goal), false)
+        return if (connected && progress * 7 <= goal.target * (weekday + 1)) null
+        else Shortfall(label(goal), false)
     }
     if (progress * 7 >= goal.target * weekday) return null
     return Shortfall(left(goal, goal.target - progress, today = false), true)

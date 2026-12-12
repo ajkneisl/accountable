@@ -24,9 +24,14 @@ import kotlinx.serialization.Serializable
 /**
  * Response for [STREAK_HISTORY_ROUTE].
  *
- * @param days Per-day status for the last N UTC days, oldest first. The final entry is today.
+ * @param days Per-day status for the last N days, oldest first. The final entry is today.
+ * @param detail The same days with the goals that decided each, oldest first.
  */
-@Serializable data class StreakHistoryResponse(val days: List<DayStatus>)
+@Serializable
+data class StreakHistoryResponse(
+    val days: List<DayStatus>,
+    val detail: List<StreakDay> = emptyList(),
+)
 
 private const val DEFAULT_HISTORY_DAYS = 14
 private const val MAX_HISTORY_DAYS = 90
@@ -53,8 +58,9 @@ suspend fun streakView(userID: UUID): StreakResponse =
 
 /** The user's last-[days] day-statuses, cached. Reused by the dashboard. */
 suspend fun streakHistoryView(userID: UUID, days: Int): StreakHistoryResponse =
-    Cache.cachedForUser(userID, "streakhist:$days", StreakHistoryResponse.serializer()) {
-        StreakHistoryResponse(streakHistory(userID, days, System.currentTimeMillis()))
+    Cache.cachedForUser(userID, "streakdays:$days", StreakHistoryResponse.serializer()) {
+        val detail = streakDays(userID, days, System.currentTimeMillis())
+        StreakHistoryResponse(detail.map { it.status }, detail)
     }
 
 private fun ApplicationCall.userID(): UUID =

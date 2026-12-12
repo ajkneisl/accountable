@@ -12,6 +12,7 @@ import {
     createGoal,
     EVERY_DAY,
     type GoalPeriod,
+    type WorkoutType,
     useApi
 } from "@shared/index"
 import { Sheet, SheetField } from "../../../ui/Sheet"
@@ -25,7 +26,8 @@ import {
 } from "../../../ui/primitives"
 import { useAppData } from "../../common/AppData"
 import { deviceDistanceUnit, isLimit, unitLabel, unitScale } from "../types"
-import { MinWorkoutField, takesMinWorkout } from "./MinWorkoutField"
+import { WorkoutFilterFields } from "./WorkoutFilterFields"
+import { takesMinWorkout, takesWorkoutTypes } from "./workoutFilters"
 import { RequiredDaysField } from "./RequiredDaysField"
 
 type Source = {
@@ -139,6 +141,8 @@ export interface GoalDraft {
     minWorkoutMin?: number
     /** Weekdays a daily goal is due, 0 = Monday; absent means every day. */
     requiredDays?: number[]
+    /** Workout types that count, for a workouts or calories goal; absent counts every type. */
+    workoutTypes?: WorkoutType[]
 }
 
 /**
@@ -187,12 +191,14 @@ export function GoalSheet({
         SOURCES[initial].defaults?.target ?? "5"
     )
     const [minWorkout, setMinWorkout] = useState<number | null>(null)
+    const [workoutTypes, setWorkoutTypes] = useState<WorkoutType[] | null>(null)
     const [requiredDays, setRequiredDays] = useState(EVERY_DAY)
     const [submitting, setSubmitting] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
 
     const source = SOURCES[sourceIdx]
     const showMinWorkout = takesMinWorkout(source.integration, metric)
+    const showWorkoutTypes = takesWorkoutTypes(source.integration, metric)
     const showDays = pickDays && period === "DAILY"
     const targetNum = Number(target)
     const unit = unitLabel(source.integration, metric)
@@ -232,6 +238,9 @@ export function GoalSheet({
                 target: stored,
                 ...(showMinWorkout && minWorkout !== null
                     ? { minWorkoutMin: minWorkout }
+                    : {}),
+                ...(showWorkoutTypes && workoutTypes !== null
+                    ? { workoutTypes }
                     : {}),
                 ...(showDays ? { requiredDays } : {})
             })
@@ -366,8 +375,14 @@ export function GoalSheet({
                 </View>
             </SheetField>
 
-            {showMinWorkout && (
-                <MinWorkoutField value={minWorkout} onChange={setMinWorkout} />
+            {showWorkoutTypes && (
+                <WorkoutFilterFields
+                    types={workoutTypes}
+                    onTypes={setWorkoutTypes}
+                    showMinWorkout={showMinWorkout}
+                    minWorkout={minWorkout}
+                    onMinWorkout={setMinWorkout}
+                />
             )}
 
             <ErrorList errors={errors} />

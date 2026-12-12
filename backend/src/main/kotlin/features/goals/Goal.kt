@@ -4,6 +4,7 @@ import api.MappedTable
 import api.suspendTransaction
 import api.toEntity
 import features.habits.HabitColor
+import integrations.WorkoutType
 import java.util.UUID
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
@@ -52,6 +53,9 @@ object Goals : Table("goals") {
     /** See [GoalDefinition.requiredDays]. */
     val requiredDays = integer("required_days").default(EVERY_DAY)
 
+    /** See [GoalDefinition.workoutTypes]: a JSON array of [WorkoutType] names, or null for all. */
+    val workoutTypes = text("workout_types").nullable()
+
     override val primaryKey = PrimaryKey(userID, integration, metric, period)
 }
 
@@ -67,6 +71,7 @@ object Goals : Table("goals") {
  * @param color Card accent, or null to use the integration's default.
  * @param minWorkoutMin Shortest workout that counts, for a workouts goal; null counts every one.
  * @param requiredDays Weekdays a daily goal is due; see [GoalDefinition.requiredDays].
+ * @param workoutTypes Workout types that count, for a workout goal; null counts every type.
  */
 @MappedTable(Goals::class)
 data class Goal(
@@ -79,11 +84,13 @@ data class Goal(
     val color: HabitColor? = null,
     override val minWorkoutMin: Long? = null,
     override val requiredDays: Int = EVERY_DAY,
+    override val workoutTypes: Set<WorkoutType>? = null,
 ) : GoalDefinition
 
 /**
  * Insert or replace a goal. Idempotent on (userID, integration, metric, period). A replaced goal
- * keeps its color and creation time but takes the new [minWorkoutMin] and [requiredDays].
+ * keeps its color and creation time but takes the new [minWorkoutMin], [requiredDays] and
+ * [workoutTypes].
  */
 suspend fun upsertGoal(
     userID: UUID,
@@ -93,6 +100,7 @@ suspend fun upsertGoal(
     target: Long,
     minWorkoutMin: Long? = null,
     requiredDays: Int = EVERY_DAY,
+    workoutTypes: Set<WorkoutType>? = null,
 ): Goal = suspendTransaction {
     // An existing goal keeps its createdAt: the Goals tab shows nothing from before it.
     Goals.upsert(onUpdateExclude = listOf(Goals.createdAt)) {
@@ -104,6 +112,7 @@ suspend fun upsertGoal(
         it[Goals.createdAt] = System.currentTimeMillis()
         it[Goals.minWorkoutMin] = minWorkoutMin
         it[Goals.requiredDays] = requiredDays
+        it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
     }
     Goals.selectAll()
         .where {
@@ -144,8 +153,9 @@ suspend fun goalFor(
 }
 
 /**
- * Change a goal's target, color, minimum workout length and/or required days; null fields are left as they are,
- * and a [minWorkoutMin] of 0 removes the minimum. Returns true if [userID] has the goal.
+ * Change a goal's target, color, minimum workout length, required days and/or workout types; null
+ * fields are left as they are, a [minWorkoutMin] of 0 removes the minimum, and an empty
+ * [workoutTypes] counts every type again. Returns true if [userID] has the goal.
  */
 suspend fun updateGoal(
     userID: UUID,
@@ -156,6 +166,7 @@ suspend fun updateGoal(
     color: HabitColor?,
     minWorkoutMin: Long? = null,
     requiredDays: Int? = null,
+    workoutTypes: Set<WorkoutType>? = null,
 ): Boolean = suspendTransaction {
     Goals.update({
         (Goals.userID eq userID) and
@@ -167,6 +178,9 @@ suspend fun updateGoal(
         if (color != null) it[Goals.color] = color
         if (minWorkoutMin != null) it[Goals.minWorkoutMin] = minWorkoutMin.takeIf { min -> min > 0 }
         if (requiredDays != null) it[Goals.requiredDays] = requiredDays
+        if (workoutTypes != null) {
+            it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes.ifEmpty { null }))
+        }
     } > 0
 }
 
