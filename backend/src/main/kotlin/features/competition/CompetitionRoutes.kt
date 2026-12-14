@@ -6,6 +6,8 @@ import features.feed.deleteStatusPhotos
 import features.feed.statusPhotosIn
 import features.goals.GOAL_NAME_MAX
 import features.goals.GoalPeriod
+import features.goals.ReorderGoalsRequest
+import features.goals.goalIDs
 import features.goals.goalName
 import features.goals.connectedIntegrations
 import features.goals.validateMinWorkout
@@ -314,8 +316,9 @@ suspend fun competitionDetailView(competition: Competition): CompetitionDetailRe
                 val username = user?.username ?: member.userID.toString()
                 val zone = zoneOf(member.userID)
                 val floor = startOfDay(member.joinedAt, zone)
-                // Each goal split at its edits, so a past day is judged by the goal as it stood.
-                val spans = goals.flatMap { it.spans(revisions, floor, zone) }
+                // Each goal from the day it was added, split at its edits, so a past day is judged
+                // by the goals as they stood.
+                val spans = goals.flatMap { it.spans(revisions, maxOf(floor, it.createdAt), zone) }
                 val streak =
                     streakFor(
                         userID = member.userID,
@@ -354,7 +357,8 @@ suspend fun competitionDetailView(competition: Competition): CompetitionDetailRe
  * The competition's goals dashboard: for each shared goal, every member's Monday-anchored week of
  * daily progress `offset` weeks before the current week (0 = this week). Each member's days are
  * bucketed in their own timezone, so the columns line up by local weekday. Each goal is as it stood
- * that week (in the requester's timezone): an edit only applies from the week it was made in.
+ * that week (in the requester's timezone): an edit only applies from the week it was made in, and a
+ * goal added later isn't on the board for the weeks before it (see [countsFrom]).
  */
 private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
@@ -375,7 +379,8 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
             val now = System.currentTimeMillis()
             val (weekStart, weekEnd) = weekWindow(now, requesterZone, offset)
             val revisions = competitionGoalRevisions(competition.id)
-            val goals = goalsForCompetition(competition.id)
+            // Goals added after the week aren't part of it.
+            val goals = goalsForCompetition(competition.id).filter { it.createdAt < weekEnd }
             val members = membersOf(competition.id)
             val usernames =
                 members.associateWith {
@@ -391,7 +396,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                             val zone = zoneOf(member.userID)
                             val (memberWeekStart, _) = weekWindow(now, zone, offset)
                             val vals = weekValues(member.userID, goal, memberWeekStart, zone)
-                            val since = maxOf(competition.createdAt, member.joinedAt)
+                            val since = countsFrom(competition, member.joinedAt, current)
                             CompetitionMemberWeek(
                                 userID = member.userID.toString(),
                                 username = usernames.getValue(member),
@@ -657,6 +662,19 @@ private val COMPETITION_GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(goal.toView())
 }
 
+/**
+ * PUT /api/competitions/{id}/goals/order — owner lists the competition's goals in the order given,
+ * for every member. It must name each of them once.
+ */
+private val COMPETITION_GOAL_ORDER_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val competition = call.competitionForOwner(userID)
+    val ids = goalIDs(call.receive<ReorderGoalsRequest>().ids)
+    if (!reorderCompetitionGoals(competition.id, ids)) Error.text("list each of the competition's goals once")
+    goalsChanged(competition)
+    call.respond(HttpStatusCode.NoContent)
+}
+
 /** After [competition]'s goals change: its members' own streaks count them too. */
 private suspend fun goalsChanged(competition: Competition) {
     membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
@@ -757,6 +775,7 @@ fun Route.competitionRoutes() {
             delete("/{id}/members/{userID}", COMPETITION_MEMBER_DELETE_ROUTE)
             post("/{id}/leave", COMPETITION_LEAVE_ROUTE)
             post("/{id}/goals", COMPETITION_GOAL_CREATE_ROUTE)
+            put("/{id}/goals/order", COMPETITION_GOAL_ORDER_ROUTE)
             patch("/{id}/goals/{goalID}", COMPETITION_GOAL_UPDATE_ROUTE)
             delete("/{id}/goals/{goalID}", COMPETITION_GOAL_DELETE_ROUTE)
             // How older apps name a goal; 409 where several share the metric.

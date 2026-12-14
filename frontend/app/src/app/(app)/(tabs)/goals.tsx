@@ -5,7 +5,8 @@
 // One week heading above the cards picks the week for all of them.
 // Data comes from the AppDataProvider mounted above the tabs.
 // The pencil in the top right toggles edit mode, which gives each of the user's own goals an
-// Edit button; the New goal card is always under them. Competition goals are edited from their
+// Edit button and a grip to hold and drag it to another place in the list (the order is saved,
+// and is the dashboard's too); the New goal card is always under them. Competition goals are edited from their
 // competition, so in edit mode the heading of one the user owns leads there instead.
 
 import { useState } from "react"
@@ -29,6 +30,7 @@ import { useRolledUp } from "../../../features/dashboard/useRolledUp"
 import { EmptyState } from "../../../ui/EmptyState"
 import { LoadError } from "../../../ui/LoadError"
 import { EditModeButton } from "../../../ui/EditModeButton"
+import { ReorderList } from "../../../ui/ReorderList"
 import { Screen } from "../../../ui/Screen"
 import { AccountButton } from "../../../features/account/AccountButton"
 import { WeekHeading } from "../../../ui/WeekHeading"
@@ -159,8 +161,15 @@ function CompetitionHeading({
 }
 
 export default function Goals() {
-    const { data, loading, error, reload, openNewGoal, openEditGoal } =
-        useAppData()
+    const {
+        data,
+        loading,
+        error,
+        reload,
+        openNewGoal,
+        openEditGoal,
+        setGoalOrder
+    } = useAppData()
     const goals = data.goals
     const competitionGoals = data.competitionGoals
     const allGoals = [...goals, ...competitionGoals]
@@ -243,16 +252,28 @@ export default function Goals() {
                 />
             )}
 
-            {goals.map((g) => (
-                <GoalCard
-                    key={goalKey(g)}
-                    goal={g}
-                    offset={offset}
-                    onEdit={
-                        editMode ? () => openEditGoal(goalKey(g)) : undefined
-                    }
+            {/* Same spacing as the screen's other cards. */}
+            {goals.length > 0 && (
+                <ReorderList
+                    items={goals}
+                    keyOf={goalKey}
+                    gap={20}
+                    enabled={editMode && goals.length > 1}
+                    onReorder={setGoalOrder}
+                    renderItem={(g, _index, handle) => (
+                        <GoalCard
+                            goal={g}
+                            offset={offset}
+                            onEdit={
+                                editMode
+                                    ? () => openEditGoal(goalKey(g))
+                                    : undefined
+                            }
+                            handle={handle}
+                        />
+                    )}
                 />
-            ))}
+            )}
 
             {/* An empty page has its own New goal button. */}
             {allGoals.length > 0 && (

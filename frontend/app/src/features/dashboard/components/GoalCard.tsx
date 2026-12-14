@@ -2,13 +2,14 @@
 // Goals tab's heading picks for every card at once. A weekly goal adds a bar of
 // the week's total with a tick where it should be by today, so it's clear
 // whether the goal is on pace without reading the percentage. The amount sits top right; while the Goals tab is in edit mode it
-// becomes an Edit button that opens the edit sheet (target, color, delete).
+// becomes an Edit button that opens the edit sheet (target, color, delete), with
+// a grip beside it to hold and drag the goal to another place in the list.
 // Competition goals belong to the competition, so they're never editable here; the
 // Goals tab groups them under a heading that names and opens it. The web card's
 // scroll-into-view/flash behaviour is dropped: it existed to answer sidebar deep links,
 // and there's no sidebar on mobile.
 
-import { useEffect, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { Text, View } from "react-native"
 import {
     type Goal,
@@ -75,13 +76,16 @@ function weeklyTargetFor(goal: Goal): number {
 export function GoalCard({
     goal,
     offset,
-    onEdit
+    onEdit,
+    handle
 }: {
     goal: Goal
     /** The week shown: 0 = the current week, 1 = last week, … */
     offset: number
     /** Opens the edit sheet. Passed only while the Goals tab is in edit mode, and never for competition goals. */
     onEdit?: () => void
+    /** The grip to drag it to another place in the list, shown beside [onEdit]. */
+    handle?: ReactNode
 }) {
     const api = useApi()
     const scheme = useScheme()
@@ -234,12 +238,15 @@ export function GoalCard({
                     )}
                 </View>
                 {onEdit ? (
-                    <Button
-                        label="Edit"
-                        variant="line"
-                        size="sm"
-                        onPress={onEdit}
-                    />
+                    <View className="flex-row items-center gap-2">
+                        {handle}
+                        <Button
+                            label="Edit"
+                            variant="line"
+                            size="sm"
+                            onPress={onEdit}
+                        />
+                    </View>
                 ) : notYet ? null : (
                     <View className="items-end">
                         <Mono

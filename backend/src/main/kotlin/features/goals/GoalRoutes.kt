@@ -26,6 +26,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -86,6 +87,14 @@ data class UpdateGoalRequest(
     val workoutTypes: List<WorkoutType>? = null,
     val name: String? = null,
 )
+
+/** Request body for putting goals in order: every one of them, by ID, first to last. */
+@Serializable
+data class ReorderGoalsRequest(val ids: List<String>)
+
+/** [ids] as goal IDs, or a 400 if one isn't. */
+fun goalIDs(ids: List<String>): List<UUID> =
+    ids.map { runCatching { UUID.fromString(it) }.getOrNull() ?: Error.text("invalid goal id") }
 
 /**
  * Goal payload with current-period progress and the last 7 days of raw values.
@@ -237,6 +246,18 @@ private val GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
         }
     Cache.invalidateUser(userID)
     call.respond(buildGoalResponse(userID, goal, System.currentTimeMillis(), zoneOf(userID)))
+}
+
+/**
+ * PUT /api/goals/order — list the authenticated user's goals in the order given, which must name
+ * each of them once. Their competitions' goals keep the order their owners give them.
+ */
+private val GOAL_ORDER_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val ids = goalIDs(call.receive<ReorderGoalsRequest>().ids)
+    if (!reorderGoals(userID, ids)) Error.text("list each of your goals once")
+    Cache.invalidateUser(userID)
+    call.respond(HttpStatusCode.NoContent)
 }
 
 /** GET /api/goals — list the authenticated user's goals with current progress. */
@@ -481,6 +502,7 @@ fun Route.goalRoutes() {
         route("/goals") {
             post("", GOAL_CREATE_ROUTE)
             get("", GOAL_LIST_ROUTE)
+            put("/order", GOAL_ORDER_ROUTE)
             get("/{id}/week", GOAL_WEEK_ROUTE)
             patch("/{id}", GOAL_UPDATE_ROUTE)
             delete("/{id}", GOAL_DELETE_ROUTE)

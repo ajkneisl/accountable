@@ -89,6 +89,11 @@ class CompetitionLeaderboardTest {
         joinedOn(competition, owner, date)
     }
 
+    /** Date [competition]'s goals to [date]: they stamp the real clock, and count from when they're added. */
+    private fun goalsAddedOn(competition: UUID, date: String) = transaction {
+        CompetitionGoals.update({ CompetitionGoals.competitionID eq competition }) { it[createdAt] = ms(date) }
+    }
+
     private fun joinedOn(competition: UUID, user: UUID, date: String) = transaction {
         CompetitionMembers.update({
             (CompetitionMembers.competitionID eq competition) and (CompetitionMembers.userID eq user)
@@ -109,6 +114,7 @@ class CompetitionLeaderboardTest {
         joinedOn(id, joiner, "2026-03-03")
         upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 5)
         upsertCompetitionGoal(id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        goalsAddedOn(id, "2026-02-17")
 
         // Feb 16: nobody meets a goal, so the week has no winner.
         commits(owner, "2026-02-18", 4)
@@ -163,6 +169,7 @@ class CompetitionLeaderboardTest {
         createdOn(id, owner, "2026-03-09")
         joinedOn(id, joiner, "2026-03-09")
         upsertCompetitionGoal(id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        goalsAddedOn(id, "2026-03-09")
 
         // The owner walks far more in all, but one big day can't cover the six they missed.
         steps(owner, "2026-03-10", 50_000)
@@ -184,6 +191,7 @@ class CompetitionLeaderboardTest {
         // Thursday: only Thursday to Sunday count for the joiner.
         joinedOn(id, joiner, "2026-03-12")
         upsertCompetitionGoal(id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        goalsAddedOn(id, "2026-03-09")
 
         (12..15).forEach { steps(joiner, "2026-03-$it", 1_000) }
 
@@ -203,6 +211,7 @@ class CompetitionLeaderboardTest {
         createdOn(id, owner, "2026-02-17")
         joinedOn(id, joiner, "2026-02-17")
         upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 5, now = ms("2026-02-17"))
+        goalsAddedOn(id, "2026-02-17")
         // Lowered to 3 in the week of Mar 2, then raised to 10 this week.
         upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 3, now = ms("2026-03-04"))
         upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 10, now = ms("2026-03-17"))
@@ -217,5 +226,44 @@ class CompetitionLeaderboardTest {
         // Held to 5 for the first two weeks (the owner alone) and 3 for the next two (both).
         assertEquals(4, board.weeks)
         assertEquals(listOf(owner to 4, joiner to 2), board.entries.map { it.userID to it.weeksWon })
+    }
+
+    @Test
+    fun `a goal added later only counts from the day it was added`(): Unit = runBlocking {
+        // Wednesday; the completed weeks start on Mar 2 and Mar 9.
+        val now = ms("2026-03-18") + 12 * 60 * 60 * 1000
+        val owner = newUser()
+        val joiner = newUser()
+        val id = createCompetition(owner, "Test").id
+        joinCompetition(joiner, id)
+        createdOn(id, owner, "2026-03-02")
+        joinedOn(id, joiner, "2026-03-02")
+        upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 5)
+        goalsAddedOn(id, "2026-03-02")
+        // Added on Thursday Mar 12: the week of Mar 2 never had it, and that week it only counts
+        // from Thursday.
+        upsertCompetitionGoal(id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        transaction {
+            CompetitionGoals.update({
+                (CompetitionGoals.competitionID eq id) and (CompetitionGoals.integration eq "apple_steps")
+            }) {
+                it[createdAt] = ms("2026-03-12")
+            }
+        }
+
+        // Week of Mar 2: both meet commits. The owner's steps that week don't count for anything.
+        commits(owner, "2026-03-03", 5)
+        commits(joiner, "2026-03-03", 5)
+        (2..8).forEach { steps(owner, "2026-03-0$it", 1_000) }
+        // Week of Mar 9: both meet commits, and the joiner the steps goal Thursday on.
+        commits(owner, "2026-03-10", 5)
+        commits(joiner, "2026-03-10", 5)
+        (12..15).forEach { steps(joiner, "2026-03-$it", 1_000) }
+
+        val board = leaderboardFor(findCompetitionByID(id)!!, now)
+
+        // Mar 2 is a tie, so both take it; Mar 9 is the joiner's alone.
+        assertEquals(2, board.weeks)
+        assertEquals(listOf(joiner to 2, owner to 1), board.entries.map { it.userID to it.weeksWon })
     }
 }

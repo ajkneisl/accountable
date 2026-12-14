@@ -9,6 +9,7 @@ import features.competition.createCompetitionGoal
 import features.competition.deleteCompetitionGoal
 import features.competition.updateCompetitionGoal
 import features.competition.goalsForCompetition
+import features.competition.reorderCompetitionGoals
 import features.competition.upsertCompetitionGoal
 import features.goals.GoalPeriod
 import features.goals.weekValues
@@ -24,6 +25,7 @@ import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -167,5 +169,18 @@ class CompetitionGoalTest {
 
         updateCompetitionGoal(competition, goal.id, null, name = "")
         assertEquals(null, goalsForCompetition(competition).single().name)
+    }
+
+    @Test
+    fun `a competition's goals keep the order the owner puts them in`(): Unit = runBlocking {
+        val competition = createCompetition(newUser(), "Test").id
+        val a = createCompetitionGoal(competition, "github", "commits", GoalPeriod.WEEKLY, 5)
+        Thread.sleep(5)
+        val b = createCompetitionGoal(competition, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        assertEquals(listOf(b.id, a.id), goalsForCompetition(competition).map { it.id })
+
+        assertTrue(reorderCompetitionGoals(competition, listOf(a.id, b.id)))
+        assertEquals(listOf(a.id, b.id), goalsForCompetition(competition).map { it.id })
+        assertFalse(reorderCompetitionGoals(competition, listOf(a.id)))
     }
 }

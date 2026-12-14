@@ -129,6 +129,17 @@ class NotificationTest {
         createUser(name, "${UUID.randomUUID()}@e.com", "hash", "UTC").id
 
     /** Record [steps] on the day [offset] days from today (negative = past). */
+    /**
+     * Move [competitionID], its members' joining and its goals back a month: they stamp the real
+     * clock, not [now], and a week from before any of them doesn't count them.
+     */
+    private fun backdateCompetition(competitionID: UUID) = transaction {
+        val then = now - 30 * MS_PER_DAY
+        Competitions.update({ Competitions.id eq competitionID }) { it[createdAt] = then }
+        CompetitionMembers.update({ CompetitionMembers.competitionID eq competitionID }) { it[joinedAt] = then }
+        CompetitionGoals.update({ CompetitionGoals.competitionID eq competitionID }) { it[createdAt] = then }
+    }
+
     private fun seedSteps(userID: UUID, offset: Int, steps: Long) = transaction {
         AppleStepsTable.upsert {
             it[AppleStepsTable.userID] = userID
@@ -285,6 +296,7 @@ class NotificationTest {
         val competition = createCompetition(winner, "Steps")
         joinCompetition(other, competition.id)
         upsertCompetitionGoal(competition.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        backdateCompetition(competition.id)
         // Mon–Sun of last week: today (Wed) is offset 0, so last Monday is -9.
         (-9..-3).forEach { seedSteps(winner, it, 1_000) }
 
@@ -320,6 +332,8 @@ class NotificationTest {
         joinCompetition(me, walks.id)
         upsertCompetitionGoal(steps.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
         upsertCompetitionGoal(walks.id, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+        backdateCompetition(steps.id)
+        backdateCompetition(walks.id)
         // Last week, Mon–Sun: I met Steps' goal every day; only rival met Walks'.
         (-9..-3).forEach { seedSteps(me, it, 1_000) }
         (-9..-3).forEach { seedSteps(rival, it, 5_000) }
@@ -356,6 +370,7 @@ class NotificationTest {
         val competition = createCompetition(leader, "Steps")
         joinCompetition(other, competition.id)
         upsertCompetitionGoal(competition.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        backdateCompetition(competition.id)
         // Wednesday: on pace means the goal was met on Monday and Tuesday. Today is still open, and
         // a big Monday doesn't make up for a missed Tuesday.
         seedSteps(leader, -2, 1_000)
@@ -381,6 +396,8 @@ class NotificationTest {
         joinCompetition(me, walks.id)
         upsertCompetitionGoal(steps.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
         upsertCompetitionGoal(walks.id, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+        backdateCompetition(steps.id)
+        backdateCompetition(walks.id)
         seedSteps(me, -2, 1_000)
         seedSteps(me, -1, 1_000)
         seedSteps(rival, -2, 5_000)

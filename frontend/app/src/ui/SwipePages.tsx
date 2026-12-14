@@ -9,7 +9,7 @@
 // they're one screen — so the selection is just the pager's scroll position.
 
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import { ScrollView, useWindowDimensions, View } from "react-native"
+import { useWindowDimensions, View } from "react-native"
 import Animated, {
     useAnimatedReaction,
     useAnimatedScrollHandler,
@@ -17,6 +17,7 @@ import Animated, {
 } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { scheduleOnRN } from "react-native-worklets"
+import { ScrollHostProvider, useProvideScrollHost } from "./scrollHost"
 import { TabStrip } from "./TabStrip"
 
 export type SwipePage = {
@@ -41,6 +42,8 @@ export function SwipePages({
     const pager = useRef<Animated.ScrollView>(null)
     const position = useSharedValue(initialPage)
     const last = pages.length - 1
+    // The pager is held still while something on a page is dragged.
+    const [locked, setLocked] = useState(false)
 
     const onScroll = useAnimatedScrollHandler(
         {
@@ -82,6 +85,7 @@ export function SwipePages({
 
             <Animated.ScrollView
                 ref={pager}
+                scrollEnabled={!locked}
                 horizontal
                 pagingEnabled
                 directionalLockEnabled
@@ -92,18 +96,45 @@ export function SwipePages({
                 onScroll={onScroll}
             >
                 {pages.map((page) => (
-                    <ScrollView
+                    <Page
                         key={page.label}
-                        style={{ width }}
-                        contentContainerClassName="gap-4 px-5 pt-5"
-                        contentContainerStyle={{
-                            paddingBottom: insets.bottom + 40
-                        }}
+                        width={width}
+                        bottom={insets.bottom + 40}
+                        onLock={setLocked}
                     >
                         {page.content}
-                    </ScrollView>
+                    </Page>
                 ))}
             </Animated.ScrollView>
         </View>
+    )
+}
+
+/**
+ * One page's own vertical scroll. Something dragged on it holds it still, and
+ * the pager too, so the finger moves only what it's holding.
+ */
+function Page({
+    width,
+    bottom,
+    onLock,
+    children
+}: {
+    width: number
+    bottom: number
+    onLock: (locked: boolean) => void
+    children: ReactNode
+}) {
+    const { host, scrollProps } = useProvideScrollHost(onLock)
+    return (
+        <Animated.ScrollView
+            {...scrollProps}
+            scrollEventThrottle={16}
+            style={{ width }}
+            contentContainerClassName="gap-4 px-5 pt-5"
+            contentContainerStyle={{ paddingBottom: bottom }}
+        >
+            <ScrollHostProvider value={host}>{children}</ScrollHostProvider>
+        </Animated.ScrollView>
     )
 }

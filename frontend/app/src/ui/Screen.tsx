@@ -2,9 +2,11 @@
 // pull-to-refresh (the phone-native replacement for the web's refresh buttons).
 
 import { type ReactNode, useEffect, useRef, useState } from "react"
-import { RefreshControl, ScrollView, View } from "react-native"
+import { RefreshControl, View } from "react-native"
+import Animated from "react-native-reanimated"
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { useColors } from "../theme"
+import { ScrollHostProvider, useProvideScrollHost } from "./scrollHost"
 
 /** How close to the end of the content, in points, counts as reaching it. */
 const END_REACHED_WITHIN = 600
@@ -46,6 +48,9 @@ export function Screen({
     // state is shared across tabs, and iOS leaves a RefreshControl stuck
     // spinning if it mounts refreshing or flips while the screen is hidden.
     const [pulling, setPulling] = useState(false)
+    // Held still, and scrolled from the UI thread, while something on it is
+    // dragged (see scrollHost).
+    const { host, scrollProps } = useProvideScrollHost()
     const sawRefresh = useRef(false)
     useEffect(() => {
         if (!pulling) return
@@ -58,10 +63,12 @@ export function Screen({
 
     return (
         <SafeAreaView edges={edges} className="flex-1 bg-bg">
-            <ScrollView
+            <Animated.ScrollView
+                {...scrollProps}
                 contentContainerClassName="gap-5 px-5 pt-4"
                 contentContainerStyle={{ paddingBottom: bottom }}
-                scrollEventThrottle={onEndReached ? 100 : undefined}
+                // Every frame, so a drag knows how far the page is scrolled.
+                scrollEventThrottle={16}
                 onScroll={
                     onEndReached &&
                     ((e) => {
@@ -91,11 +98,11 @@ export function Screen({
                     )
                 }
             >
-                {children}
+                <ScrollHostProvider value={host}>{children}</ScrollHostProvider>
                 {topRight !== undefined && (
                     <View className="absolute right-5 top-3">{topRight}</View>
                 )}
-            </ScrollView>
+            </Animated.ScrollView>
             {bottomRight !== undefined && (
                 <View
                     style={{

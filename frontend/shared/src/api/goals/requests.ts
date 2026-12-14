@@ -190,6 +190,20 @@ export function updateGoal(
     })
 }
 
+/**
+ * PUT /api/goals/order — list the caller's own goals in the order of [ids],
+ * which must name each of them once. Competition goals keep their own order.
+ */
+export function reorderGoals(config: ApiConfig, ids: string[]): Promise<void> {
+    return request(
+        config,
+        "PUT",
+        "/goals/order",
+        { ids },
+        { auth: true, expectJson: false }
+    )
+}
+
 /** DELETE /api/goals/{id} — remove a goal. */
 export function deleteGoal(config: ApiConfig, id: string): Promise<void> {
     return request(

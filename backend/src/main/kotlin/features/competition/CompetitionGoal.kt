@@ -48,6 +48,13 @@ object CompetitionGoals : Table("competition_goals") {
     /** What the owner calls it; null shows it by its target and metric. */
     val name = varchar("name", GOAL_NAME_MAX).nullable()
 
+    /**
+     * Where it's listed among the competition's goals, the same for every member, lowest first;
+     * ties go newest first. A new goal goes above the rest, and [reorderCompetitionGoals] sets them
+     * all.
+     */
+    val position = integer("position").default(0)
+
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -105,6 +112,10 @@ private fun Transaction.insertCompetitionGoal(
         it[CompetitionGoals.period] = period
         it[CompetitionGoals.target] = target
         it[CompetitionGoals.createdAt] = System.currentTimeMillis()
+        it[CompetitionGoals.position] =
+            CompetitionGoals.select(CompetitionGoals.position)
+                .where { CompetitionGoals.competitionID eq competitionID }
+                .minOfOrNull { row -> row[CompetitionGoals.position] - 1 } ?: 0
         it[CompetitionGoals.minWorkoutMin] = minWorkoutMin
         it[CompetitionGoals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
         it[CompetitionGoals.name] = goalName(name)
@@ -236,12 +247,29 @@ private fun Transaction.findCompetitionGoals(
         }
         .map { it.toEntity<CompetitionGoal>() }
 
-/** All goals in [competitionID], newest first. */
+/** All goals in [competitionID], in the order its owner put them in; newest first until then. */
 suspend fun goalsForCompetition(competitionID: UUID): List<CompetitionGoal> = suspendTransaction {
     CompetitionGoals.selectAll()
         .where { CompetitionGoals.competitionID eq competitionID }
-        .orderBy(CompetitionGoals.createdAt, SortOrder.DESC)
+        .orderBy(CompetitionGoals.position to SortOrder.ASC, CompetitionGoals.createdAt to SortOrder.DESC)
         .map { it.toEntity<CompetitionGoal>() }
+}
+
+/**
+ * List [competitionID]'s goals in the order of [ids], for every member, which must name each of its
+ * goals once. False, changing nothing, if it doesn't.
+ */
+suspend fun reorderCompetitionGoals(competitionID: UUID, ids: List<UUID>): Boolean = suspendTransaction {
+    val own =
+        CompetitionGoals.select(CompetitionGoals.id)
+            .where { CompetitionGoals.competitionID eq competitionID }
+            .map { it[CompetitionGoals.id] }
+            .toSet()
+    if (ids.size != own.size || ids.toSet() != own) return@suspendTransaction false
+    ids.forEachIndexed { index, id ->
+        CompetitionGoals.update({ CompetitionGoals.id eq id }) { it[position] = index }
+    }
+    true
 }
 
 /**

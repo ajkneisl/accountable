@@ -6,6 +6,7 @@ import features.competition.competitionGoalRevisions
 import features.competition.definitionForWeek
 import features.competition.competitionDetailView
 import features.competition.competitionsFor
+import features.competition.countsFrom
 import features.competition.firstCountedDay
 import features.competition.metWeek
 import features.competition.onPace
@@ -173,7 +174,7 @@ suspend fun competitionRecap(userID: UUID, now: Long): Push? {
                 placingOf(competition, goals, userID, now, weeksAgo = 1) { goal, vals, firstDay, connected ->
                     goal.metWeek(vals, firstDay, connected)
                 }
-            Triple(competition, goals.size, placing)
+            Triple(competition, placing.goals, placing)
         }
 
     recaps.singleOrNull()?.let { (competition, goalCount, placing) ->
@@ -224,7 +225,7 @@ suspend fun competitionStandings(userID: UUID, now: Long): Push? {
                 placingOf(competition, goals, userID, now, weeksAgo = 0) { goal, vals, firstDay, connected ->
                     goal.onPace(vals, weekday, firstDay, connected)
                 }
-            Triple(competition, goals.size, placing)
+            Triple(competition, placing.goals, placing)
         }
 
     standings.singleOrNull()?.let { (competition, goalCount, placing) ->
@@ -422,13 +423,17 @@ private data class Standing(val username: String, val isMe: Boolean, val hits: I
     fun beats(other: Standing) = hits > other.hits || (hits == other.hits && streak > other.streak)
 }
 
-/** Where one member placed: their [rank] among [size], who they're [tiedWith], and the [leader]. */
+/**
+ * Where one member placed: their [rank] among [size], who they're [tiedWith], and the [leader].
+ * [goals] is how many goals that week had, leaving out those added after it.
+ */
 private data class Placing(
     val me: Standing,
     val rank: Int,
     val size: Int,
     val tiedWith: List<String>,
     val leader: Standing,
+    val goals: Int,
 )
 
 /**
@@ -454,11 +459,13 @@ private suspend fun placingOf(
                 val id = UUID.fromString(member.userID)
                 val zone = zoneOf(id)
                 val (weekStart, weekEnd) = weekWindow(now, zone, weeksAgo)
-                val firstDay =
-                    firstCountedDay(weekStart, maxOf(competition.createdAt, member.joinedAt), zone)
                 val connected = connectedIntegrations(id)
                 val hits =
                     goals.count { current ->
+                        // A goal added after the week isn't in it; one added during it counts from then.
+                        val from = countsFrom(competition, member.joinedAt, current)
+                        if (from >= weekEnd) return@count false
+                        val firstDay = firstCountedDay(weekStart, from, zone)
                         val goal = current.definitionForWeek(revisions, weekEnd)
                         hit(goal, weekValues(id, goal, weekStart, zone), firstDay, goal.integration in connected)
                     }
@@ -473,6 +480,7 @@ private suspend fun placingOf(
         size = standings.size,
         tiedWith = standings.filter { !it.isMe && !it.beats(me) && !me.beats(it) }.map { it.username },
         leader = standings.first(),
+        goals = goals.count { it.createdAt < weekWindow(now, zoneOf(userID), weeksAgo).second },
     )
 }
 

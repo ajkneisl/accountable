@@ -77,6 +77,12 @@ object Goals : Table("goals") {
     /** What the user calls it; null shows it by its target and metric. */
     val name = varchar("name", GOAL_NAME_MAX).nullable()
 
+    /**
+     * Where it's listed among its owner's goals, lowest first; ties go newest first. A new goal goes
+     * above the rest, and [reorderGoals] sets them all.
+     */
+    val position = integer("position").default(0)
+
     override val primaryKey = PrimaryKey(id)
 }
 
@@ -157,6 +163,7 @@ private fun Transaction.insertGoal(
         it[Goals.period] = period
         it[Goals.target] = target
         it[Goals.createdAt] = System.currentTimeMillis()
+        it[Goals.position] = topPosition(userID)
         it[Goals.minWorkoutMin] = minWorkoutMin
         it[Goals.requiredDays] = requiredDays
         it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
@@ -209,12 +216,27 @@ suspend fun upsertGoal(
     }
 }
 
-/** All goals owned by [userID], newest first. */
+/** The position that lists a new goal above all of [userID]'s others. */
+private fun Transaction.topPosition(userID: UUID): Int =
+    Goals.select(Goals.position).where { Goals.userID eq userID }.minOfOrNull { it[Goals.position] - 1 } ?: 0
+
+/** All goals owned by [userID], in the order they've put them in; newest first until then. */
 suspend fun goalsFor(userID: UUID): List<Goal> = suspendTransaction {
     Goals.selectAll()
         .where { Goals.userID eq userID }
-        .orderBy(Goals.createdAt, SortOrder.DESC)
+        .orderBy(Goals.position to SortOrder.ASC, Goals.createdAt to SortOrder.DESC)
         .map { it.toEntity<Goal>() }
+}
+
+/**
+ * List [userID]'s goals in the order of [ids], which must name each of their goals once. False,
+ * changing nothing, if it doesn't.
+ */
+suspend fun reorderGoals(userID: UUID, ids: List<UUID>): Boolean = suspendTransaction {
+    val own = Goals.select(Goals.id).where { Goals.userID eq userID }.map { it[Goals.id] }.toSet()
+    if (ids.size != own.size || ids.toSet() != own) return@suspendTransaction false
+    ids.forEachIndexed { index, id -> Goals.update({ Goals.id eq id }) { it[position] = index } }
+    true
 }
 
 /** [userID]'s goal [id], or null if they have no such goal. */

@@ -29,6 +29,14 @@ fun firstCountedDay(weekStart: Long, since: Long, zone: ZoneId): Int {
 }
 
 /**
+ * When [goal] starts to count for a member of [competition] who joined at [joinedAt]: once the
+ * competition, their membership and the goal all exist. Like joining, a goal added later leaves the
+ * weeks before it alone, and in the week it's added, the days before it.
+ */
+fun countsFrom(competition: Competition, joinedAt: Long, goal: CompetitionGoal): Long =
+    maxOf(competition.createdAt, joinedAt, goal.createdAt)
+
+/**
  * Whether a finished week's per-day [vals] (Monday first) meet [this] goal, for a member who has or
  * hasn't [connected] its integration (see [isMet]).
  */

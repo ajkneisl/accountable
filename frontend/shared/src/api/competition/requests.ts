@@ -269,6 +269,24 @@ export function updateCompetitionGoal(
     )
 }
 
+/**
+ * PUT /api/competitions/{id}/goals/order — owner lists the shared goals in the
+ * order of [goalIDs], for every member. It must name each of them once.
+ */
+export function reorderCompetitionGoals(
+    config: ApiConfig,
+    id: string,
+    goalIDs: string[]
+): Promise<void> {
+    return request(
+        config,
+        "PUT",
+        `/competitions/${id}/goals/order`,
+        { ids: goalIDs },
+        { auth: true, expectJson: false }
+    )
+}
+
 /** DELETE /api/competitions/{id}/goals/{goalID} — owner removes a shared goal. */
 export function removeCompetitionGoal(
     config: ApiConfig,

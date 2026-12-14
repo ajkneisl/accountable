@@ -11,6 +11,7 @@ import {
     useContext,
     useEffect,
     useMemo,
+    useRef,
     useState,
     type ReactNode
 } from "react"
@@ -26,6 +27,7 @@ import {
     type WorkoutType,
     deleteGoal,
     getDashboard,
+    reorderGoals,
     updateGoal,
     useApi
 } from "@shared/index"
@@ -75,6 +77,11 @@ interface AppData {
     openEditGoal: (key: string) => void
     /** Open the "log a workout" sheet from anywhere in the tab stack. */
     openLogWorkout: () => void
+    /**
+     * Put the user's own goals in the order of [ids], which names each of them
+     * once. It shows straight away; the new order is saved behind it.
+     */
+    setGoalOrder: (ids: string[]) => void
 }
 
 const AppDataContext = createContext<AppData | null>(null)
@@ -169,6 +176,25 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         [api, reload]
     )
 
+    // Saves go one after another, so quick taps land in the order they were made.
+    const savingOrder = useRef<Promise<void>>(Promise.resolve())
+    const setGoalOrder = useCallback(
+        (ids: string[]) => {
+            setData((prev) => ({
+                ...prev,
+                goals: ids.flatMap((id) => {
+                    const goal = prev.goals.find((g) => g.id === id)
+                    return goal ? [goal] : []
+                })
+            }))
+            savingOrder.current = savingOrder.current
+                .then(() => reorderGoals(api, ids))
+                // Out of step with the server: take its order back.
+                .catch(reload)
+        },
+        [api, reload]
+    )
+
     const removeGoal = useCallback(
         async (goal: Goal) => {
             await deleteGoal(api, goal.id)
@@ -189,7 +215,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             reload,
             openNewGoal,
             openEditGoal,
-            openLogWorkout
+            openLogWorkout,
+            setGoalOrder
         }),
         [
             data,
@@ -198,7 +225,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             reload,
             openNewGoal,
             openEditGoal,
-            openLogWorkout
+            openLogWorkout,
+            setGoalOrder
         ]
     )
 

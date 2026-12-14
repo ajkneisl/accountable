@@ -6,6 +6,7 @@ import features.goals.Goals
 import features.goals.createGoal
 import features.goals.dayMask
 import features.goals.goalsFor
+import features.goals.reorderGoals
 import features.goals.daysIn
 import features.goals.deleteGoal
 import features.goals.definitionAt
@@ -277,5 +278,27 @@ class GoalTest {
 
         val tooLong = assertFailsWith<Error> { updateGoal(user, goal.id, null, null, name = "x".repeat(41)) }
         assertEquals(400, tooLong.statusCode)
+    }
+
+    @Test
+    fun `goals keep the order they're put in, with new ones on top`() = runBlocking {
+        val user = newUser()
+        val a = createGoal(user, "github", "commits", GoalPeriod.DAILY, 1)
+        Thread.sleep(5)
+        val b = createGoal(user, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        assertEquals(listOf(b.id, a.id), goalsFor(user).map { it.id })
+
+        assertTrue(reorderGoals(user, listOf(a.id, b.id)))
+        assertEquals(listOf(a.id, b.id), goalsFor(user).map { it.id })
+
+        val c = createGoal(user, "chess_com", "games", GoalPeriod.WEEKLY, 3)
+        assertEquals(listOf(c.id, a.id, b.id), goalsFor(user).map { it.id })
+
+        // It has to be every goal, once, and only the user's own.
+        assertFalse(reorderGoals(user, listOf(a.id, b.id)))
+        assertFalse(reorderGoals(user, listOf(a.id, a.id, b.id)))
+        val other = createGoal(newUser(), "github", "commits", GoalPeriod.DAILY, 1)
+        assertFalse(reorderGoals(user, listOf(c.id, a.id, other.id)))
+        assertEquals(listOf(c.id, a.id, b.id), goalsFor(user).map { it.id })
     }
 }

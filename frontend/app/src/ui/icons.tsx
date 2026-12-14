@@ -193,6 +193,15 @@ export function EyeOffIcon({ color, size = 24 }: IconProps) {
     )
 }
 
+/** Three stacked lines: a handle to hold and drag something into place. */
+export function GripIcon({ color, size = 24 }: IconProps) {
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+            <Path d="M5 8h14M5 12h14M5 16h14" {...stroke(color)} />
+        </Svg>
+    )
+}
+
 /** Right chevron for "opens another screen". */
 export function ChevronIcon({ color, size = 24 }: IconProps) {
     return (

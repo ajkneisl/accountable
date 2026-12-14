@@ -29,8 +29,9 @@ data class Leaderboard(val weeks: Int, val entries: List<LeaderboardEntry>)
  *
  * Weeks run from the one the competition was created in up to last week, each bucketed in the
  * member's own timezone like the week board, and each scored against the goals as they stood that
- * week: an edit only applies from the week it was made in (see [CompetitionGoalRevisions]). A
- * member is only in the running from the week they joined.
+ * week: an edit only applies from the week it was made in (see [CompetitionGoalRevisions]), and a
+ * goal added later only from the day it was added (see [countsFrom]). A member is only in the
+ * running from the week they joined.
  */
 suspend fun leaderboardFor(competition: Competition, now: Long): Leaderboard {
     val goals = goalsForCompetition(competition.id)
@@ -57,8 +58,10 @@ suspend fun leaderboardFor(competition: Competition, now: Long): Leaderboard {
         val connected = connectedIntegrations(member.userID)
         goalsMet[member.userID] =
             weeks.map { (start, end) ->
-                val firstDay = firstCountedDay(start, since, zone)
                 goals.count { current ->
+                    val from = countsFrom(competition, member.joinedAt, current)
+                    if (from >= end) return@count false
+                    val firstDay = firstCountedDay(start, from, zone)
                     val goal = current.definitionForWeek(revisions, end)
                     val byDay =
                         values[goal] ?: metricByDay(member.userID, goal, spanStart, spanEnd).also { values[goal] = it }

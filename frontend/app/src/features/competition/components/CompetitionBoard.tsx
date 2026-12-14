@@ -9,7 +9,7 @@
 // a phone — each member's progress row puts the name/total above its bar instead
 // of laying them out in one wide flex row.
 
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { LayoutAnimation, Pressable, Text, View } from "react-native"
 import {
     type CompetitionDetail,
@@ -18,6 +18,7 @@ import {
     type CompetitionWeek,
     getCompetitionWeek,
     removeCompetitionGoal,
+    reorderCompetitionGoals,
     updateCompetitionGoal,
     useApi,
     type WorkoutType
@@ -25,6 +26,7 @@ import {
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { CheckIcon, ChevronIcon, CrossIcon } from "../../../ui/icons"
+import { ReorderList } from "../../../ui/ReorderList"
 import { WeekHeading } from "../../../ui/WeekHeading"
 import {
     AddCard,
@@ -63,6 +65,12 @@ import {
 } from "../standings"
 import { openProfile } from "../../profile/open"
 import { MemberRow } from "./MemberRow"
+
+/** Where [id] is in [order]; goals it doesn't name (added since) go first, as new goals do. */
+function rank(order: string[], id: string): number {
+    const at = order.indexOf(id)
+    return at < 0 ? -1 : at
+}
 
 /** A shared goal's identity: its own ID, since several can share a metric. */
 function boardKey(b: {
@@ -408,7 +416,8 @@ function GoalProgress({
     avatars,
     expanded,
     onToggle,
-    onEdit
+    onEdit,
+    handle
 }: {
     board: CompetitionGoalBoard
     currentWeek: boolean
@@ -423,10 +432,13 @@ function GoalProgress({
     onToggle: () => void
     /** Opens the edit sheet. Passed only while the page is in edit mode. */
     onEdit?: () => void
+    /** The grip to drag it to another place, for every member, shown beside [onEdit]. */
+    handle?: ReactNode
 }) {
     const scheme = useScheme()
     const colors = useColors()
     const visual = integrationVisual(board.integration)
+    const named = Boolean(board.name?.trim())
     const pace = paceTarget(board, currentWeek)
     const pacePct = Math.min(100, (pace / Math.max(1, board.target)) * 100)
     const daily = board.period === "DAILY"
@@ -496,7 +508,7 @@ function GoalProgress({
                 onPress={onToggle}
                 accessibilityRole="button"
                 accessibilityState={{ expanded }}
-                accessibilityLabel={`${goalLabel(board)}, ${board.name?.trim() ? `${goalRules(board)}, ` : ""}${visual.sourceLabel}. ${summary}`}
+                accessibilityLabel={`${goalLabel(board)}, ${named && expanded ? `${goalRules(board)}, ` : ""}${visual.sourceLabel}. ${summary}`}
                 className="flex-row items-center gap-3 px-5 py-4 active:opacity-70"
             >
                 <SourceTile
@@ -511,27 +523,20 @@ function GoalProgress({
                     >
                         {goalLabel(board)}
                     </Text>
-                    {/* A named goal still says what it takes, for members
-                        who didn't set it. */}
-                    {board.name?.trim() ? (
-                        <Text
-                            numberOfLines={1}
-                            className="text-[12px] text-ink-3"
-                        >
-                            {goalRules(board)}
-                        </Text>
-                    ) : null}
                     <Text numberOfLines={1} className="text-[13px] text-ink-3">
                         {summary}
                     </Text>
                 </View>
                 {onEdit ? (
-                    <Button
-                        label="Edit"
-                        variant="line"
-                        size="sm"
-                        onPress={onEdit}
-                    />
+                    <View className="flex-row items-center gap-2">
+                        {handle}
+                        <Button
+                            label="Edit"
+                            variant="line"
+                            size="sm"
+                            onPress={onEdit}
+                        />
+                    </View>
                 ) : (
                     <AvatarStack
                         members={featured}
@@ -550,6 +555,13 @@ function GoalProgress({
 
             {expanded && (
                 <View className="px-5 pb-5 pt-1">
+                    {/* A named goal still says what it takes, for members
+                        who didn't set it; unnamed, its title already does. */}
+                    {named && (
+                        <Text className="mb-3 text-[12px] text-ink-3">
+                            {goalRules(board)}
+                        </Text>
+                    )}
                     {rankedDay ? (
                         <View className="gap-3">
                             {rows.map(({ m }, i) => {
@@ -988,6 +1000,29 @@ export function GoalsPage({
         onChanged()
     }
 
+    // The owner's order, shown straight away and saved for every member behind
+    // it; null until they move something. Saves go one after another.
+    const [order, setOrder] = useState<string[] | null>(null)
+    const savingOrder = useRef<Promise<void>>(Promise.resolve())
+    const boards = week
+        ? order
+            ? [...week.goals].sort(
+                  (a, b) => rank(order, a.id) - rank(order, b.id)
+              )
+            : week.goals
+        : []
+    function reorder(ids: string[]) {
+        setOrder(ids)
+        savingOrder.current = savingOrder.current
+            .then(() => reorderCompetitionGoals(api, competition.id, ids))
+            .then(onChanged)
+            // Out of step with the server: show its order again.
+            .catch(() => {
+                setOrder(null)
+                onChanged()
+            })
+    }
+
     async function remove(board: CompetitionGoalBoard) {
         await removeCompetitionGoal(api, competition.id, board.id)
         onChanged()
@@ -997,7 +1032,15 @@ export function GoalsPage({
     // The goals that are open. Until one is pressed, the first is, so there's
     // detail to see straight away.
     const [opened, setOpened] = useState<Set<string> | null>(null)
-    const firstKey = week?.goals[0] ? boardKey(week.goals[0]) : null
+    // Editing starts with every goal shut, so rows are short to drag. That's
+    // a choice of what's open, so no goal opens by itself after, either, as
+    // the first one otherwise would once another is moved to the top.
+    useEffect(() => {
+        if (!editMode) return
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut)
+        setOpened(new Set())
+    }, [editMode])
+    const firstKey = boards[0] ? boardKey(boards[0]) : null
     const isOpen = (key: string) =>
         opened ? opened.has(key) : key === firstKey
     function toggle(key: string) {
@@ -1040,33 +1083,42 @@ export function GoalsPage({
             {hasGoals ? (
                 // One list, a row per goal, ruled off from each other.
                 <Card className="overflow-hidden">
-                    {week.goals.map((board, i) => {
-                        const key = boardKey(board)
-                        return (
-                            <View
-                                key={key}
-                                className={
-                                    i > 0 ? "border-t border-line-2" : ""
-                                }
-                            >
-                                <GoalProgress
-                                    board={board}
-                                    currentWeek={currentWeek}
-                                    day={day}
-                                    meID={meID}
-                                    colorMap={colorMap}
-                                    avatars={avatars}
-                                    expanded={isOpen(key)}
-                                    onToggle={() => toggle(key)}
-                                    onEdit={
-                                        editMode
-                                            ? () => setEditing(board)
-                                            : undefined
-                                    }
-                                />
-                            </View>
-                        )
-                    })}
+                    <ReorderList
+                        items={boards}
+                        keyOf={boardKey}
+                        // Only this week lists every goal: a past one leaves
+                        // out goals added since.
+                        enabled={editMode && currentWeek && boards.length > 1}
+                        onReorder={reorder}
+                        renderItem={(board, i, handle) => {
+                            const key = boardKey(board)
+                            return (
+                                // Filled, so a row dragged over another hides it.
+                                <View
+                                    className={`bg-bg-card ${
+                                        i > 0 ? "border-t border-line-2" : ""
+                                    }`}
+                                >
+                                    <GoalProgress
+                                        board={board}
+                                        currentWeek={currentWeek}
+                                        day={day}
+                                        meID={meID}
+                                        colorMap={colorMap}
+                                        avatars={avatars}
+                                        expanded={isOpen(key)}
+                                        onToggle={() => toggle(key)}
+                                        onEdit={
+                                            editMode
+                                                ? () => setEditing(board)
+                                                : undefined
+                                        }
+                                        handle={handle}
+                                    />
+                                </View>
+                            )
+                        }}
+                    />
                 </Card>
             ) : (
                 <Card className="p-5">
