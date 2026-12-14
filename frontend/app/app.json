@@ -9,7 +9,7 @@
         "ios": {
             "supportsTablet": true,
             "bundleIdentifier": "app.umn.acc",
-            "buildNumber": "66",
+            "buildNumber": "67",
             "appleTeamId": "CBL6R6SP6A",
             "associatedDomains": ["applinks:beacc.app"],
             "config": {
@@ -19,7 +19,7 @@
         },
         "android": {
             "package": "app.umn.acc",
-            "versionCode": 7,
+            "versionCode": 8,
             "googleServicesFile": "./google-services.json",
             "adaptiveIcon": {
                 "foregroundImage": "./assets/adaptive-icon.png",

@@ -140,7 +140,7 @@ function placesLine(ranks: (CompetitionRank | undefined)[]): string {
         .join(" · ")
 }
 
-/** The rolled-up row: stacked icons, your places, your best, and a chevron. */
+/** The rolled-up row: stacked icons, your places, your top rank, and a chevron. */
 function RollUpRow({
     competitions,
     ranks,
@@ -208,7 +208,6 @@ function RollUpRow({
                     >
                         {ordinal(best)}
                     </Text>
-                    <Text className="text-[12px] text-ink-3">best</Text>
                 </View>
             )}
             <View
