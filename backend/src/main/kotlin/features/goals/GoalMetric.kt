@@ -18,6 +18,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import org.jetbrains.exposed.sql.Column
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 import user.zoneOf
@@ -46,15 +47,28 @@ enum class GoalDirection {
 
 /**
  * A metric a [Goal] can track. Pairs a provider name + metric key with the [IntegrationTable]
- * column whose per-day values get summed to compute progress, and the [direction] its goals run.
+ * columns whose per-day values get summed to compute progress, and the [direction] its goals run.
+ * A metric over several [columns] counts their total each day (e.g. LeetCode problems of any
+ * difficulty).
  */
 data class GoalMetric(
     val integration: String,
     val metric: String,
     val table: IntegrationTable,
-    val column: Column<Long>,
+    val columns: List<Column<Long>>,
     val direction: GoalDirection = GoalDirection.AT_LEAST,
-)
+) {
+    constructor(
+        integration: String,
+        metric: String,
+        table: IntegrationTable,
+        column: Column<Long>,
+        direction: GoalDirection = GoalDirection.AT_LEAST,
+    ) : this(integration, metric, table, listOf(column), direction)
+
+    /** This metric's value in one day's [row] of [table]. */
+    fun valueOf(row: ResultRow): Long = columns.sumOf { row[it] }
+}
 
 /** Registry of every metric a user is allowed to set a goal against. */
 object GoalMetrics {
@@ -64,6 +78,12 @@ object GoalMetrics {
             GoalMetric("leetcode", "easy", LeetCodeTable, LeetCodeTable.easy),
             GoalMetric("leetcode", "medium", LeetCodeTable, LeetCodeTable.medium),
             GoalMetric("leetcode", "hard", LeetCodeTable, LeetCodeTable.hard),
+            GoalMetric(
+                "leetcode",
+                "any",
+                LeetCodeTable,
+                listOf(LeetCodeTable.easy, LeetCodeTable.medium, LeetCodeTable.hard),
+            ),
             GoalMetric(
                 "apple_fitness",
                 "workouts",
@@ -225,7 +245,7 @@ suspend fun sumMetric(userID: UUID, goal: GoalDefinition, start: Long, end: Long
                     (metric.table.date greaterEq start) and
                     (metric.table.date less end)
             }
-            .sumOf { it[metric.column] }
+            .sumOf { metric.valueOf(it) }
     }
 }
 
@@ -253,7 +273,7 @@ suspend fun metricByDay(
                     (metric.table.date greaterEq start) and
                     (metric.table.date less end)
             }
-            .associate { it[metric.table.date] to it[metric.column] }
+            .associate { it[metric.table.date] to metric.valueOf(it) }
     }
 }
 

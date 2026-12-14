@@ -60,6 +60,15 @@ dependencies {
     testImplementation(libs.h2)
 }
 
+// Fill the local database with demo users (debug123 among them) and ten weeks of data up to now.
+// Safe to re-run; see src/main/kotlin/dev/Seed.kt.
+tasks.register<JavaExec>("seed") {
+    group = "application"
+    description = "Seed the local database with demo users and data."
+    mainClass = "dev.SeedKt"
+    classpath = sourceSets.main.get().runtimeClasspath
+}
+
 // Forward REDIS_URL into tests so the live CacheTest can run against a real Redis when one is
 // provided; when unset, the cache (and CacheTest) self-disable, so the suite needs no Redis.
 tasks.test {

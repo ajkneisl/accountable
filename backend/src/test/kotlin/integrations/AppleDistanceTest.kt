@@ -1,5 +1,6 @@
 package com.accountable.integrations
 
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.GoalPeriod
 import features.goals.METERS_PER_MILE
@@ -47,8 +48,9 @@ class AppleDistanceTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens, UserIntegrations, Goals, AppleDistanceTable)
+            SchemaUtils.create(Users, RefreshTokens, UserIntegrations, Goals, GoalRevisions, AppleDistanceTable)
             AppleDistanceTable.deleteAll()
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             UserIntegrations.deleteAll()
             RefreshTokens.deleteAll()

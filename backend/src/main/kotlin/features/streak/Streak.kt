@@ -1,7 +1,10 @@
 package features.streak
 
+import features.goals.Goal
 import features.goals.GoalDefinition
 import features.goals.GoalPeriod
+import features.goals.goalRevisionsFor
+import features.goals.spans
 import features.goals.currentWindow
 import features.goals.goalsFor
 import features.goals.isMet
@@ -43,11 +46,13 @@ private const val MAX_STREAK_DAYS = 366
  * streaks bound themselves to a member's join date. Empty [goals] returns 0.
  *
  * A goal with an entry in [startedAt] only applies from the day it was created, and the walk ends
- * at the first day none of [goals] existed yet: the streak can't predate the goals it measures.
+ * at the first day none of [goals] existed yet: the streak can't predate the goals it measures. A
+ * goal with an entry in [endsAt] stops applying then: an earlier version of an edited goal.
  *
  * @param floor Earliest day-start (inclusive) the walker is allowed to consider. Defaults to
  *   no bound.
  * @param startedAt Ms-epoch each goal was created; a goal missing from it applies on every day.
+ * @param endsAt Ms-epoch (exclusive) each goal stopped applying; a goal missing from it still does.
  */
 suspend fun streakFor(
     userID: UUID,
@@ -55,6 +60,7 @@ suspend fun streakFor(
     now: Long,
     floor: Long = Long.MIN_VALUE,
     startedAt: Map<GoalDefinition, Long> = emptyMap(),
+    endsAt: Map<GoalDefinition, Long> = emptyMap(),
 ): Int {
     if (goals.isEmpty()) return 0
 
@@ -78,7 +84,7 @@ suspend fun streakFor(
         val dayStart = startMs(day, zone)
         if (dayStart < floor) return streak
         // Before the first goal was made there was nothing to keep a streak on.
-        val active = goals.activeOn(day, firstDays)
+        val active = goals.activeOn(day, dayStart, firstDays, endsAt)
         if (active.isEmpty()) return streak
         val activeWeekly = active.filter { it.period == GoalPeriod.WEEKLY }
         val dayEnd = startMs(day.plusDays(1), zone)
@@ -117,18 +123,32 @@ private fun startMs(date: LocalDate, zone: ZoneId): Long =
 private fun firstDays(startedAt: Map<GoalDefinition, Long>, zone: ZoneId): Map<GoalDefinition, LocalDate> =
     startedAt.mapValues { (_, ms) -> Instant.ofEpochMilli(ms).atZone(zone).toLocalDate() }
 
-/** The goals that exist on [day]: made on or before it, or with no creation day in [firstDays]. */
+/**
+ * The goals that apply on [day] (starting at [dayStart]): made on or before it, or with no creation
+ * day in [firstDays], and not yet ended by [endsAt].
+ */
 private fun List<GoalDefinition>.activeOn(
     day: LocalDate,
+    dayStart: Long,
     firstDays: Map<GoalDefinition, LocalDate>,
-): List<GoalDefinition> = filter { goal -> firstDays[goal]?.let { !day.isBefore(it) } ?: true }
+    endsAt: Map<GoalDefinition, Long>,
+): List<GoalDefinition> = filter { goal ->
+    (firstDays[goal]?.let { !day.isBefore(it) } ?: true) &&
+        (endsAt[goal]?.let { dayStart < it } ?: true)
+}
 
 /**
  * A goal [userID]'s own streak counts: one of their personal goals, or a goal of a competition
  * they're in. [since] is when it started to apply to them: when it was made, or for a competition
- * goal, when they joined if that's later. [competition] names the competition it's from.
+ * goal, when they joined if that's later. [competition] names the competition it's from. [until]
+ * is when it stopped applying, for an earlier version of an edited goal (see [withRevisions]).
  */
-data class StreakGoal(val goal: GoalDefinition, val since: Long, val competition: String? = null)
+data class StreakGoal(
+    val goal: GoalDefinition,
+    val since: Long,
+    val competition: String? = null,
+    val until: Long? = null,
+)
 
 /** Every goal [userID]'s own streak counts: their personal goals and their competitions'. */
 suspend fun streakGoalsFor(userID: UUID): List<StreakGoal> =
@@ -145,6 +165,27 @@ suspend fun streakGoalsFor(userID: UUID): List<StreakGoal> =
 /** Each goal's start, as [streakFor] takes it. */
 private fun startsOf(goals: List<StreakGoal>): Map<GoalDefinition, Long> =
     goals.associate { it.goal to it.since }
+
+/** Each goal's end, as [streakFor] takes it: only the earlier versions of edited goals have one. */
+private fun endsOf(goals: List<StreakGoal>): Map<GoalDefinition, Long> =
+    goals.mapNotNull { goal -> goal.until?.let { goal.goal to it } }.toMap()
+
+/**
+ * [goals] with each of [userID]'s personal goals split at its edits, so a day is judged by the goal
+ * as it stood that week (see [features.goals.GoalRevisions]): each earlier version applies from the
+ * previous one's end until its own, and the goal as it stands now from its last edit on.
+ */
+private suspend fun withRevisions(userID: UUID, goals: List<StreakGoal>): List<StreakGoal> {
+    if (goals.none { it.goal is Goal }) return goals
+    val revisions = goalRevisionsFor(userID)
+    if (revisions.isEmpty()) return goals
+    return goals.flatMap { streakGoal ->
+        val goal = streakGoal.goal as? Goal ?: return@flatMap listOf(streakGoal)
+        goal.spans(revisions, streakGoal.since).map {
+            StreakGoal(it.definition, it.from, streakGoal.competition, it.until)
+        }
+    }
+}
 
 /**
  * Fetch each goal's per-day metric values covering the last [days] days ending at [today], widened
@@ -174,8 +215,10 @@ suspend fun currentStreak(userID: UUID, now: Long): Int =
     currentStreak(userID, streakGoalsFor(userID), now)
 
 /** [currentStreak] against [goals], [streakGoalsFor] already in hand. */
-suspend fun currentStreak(userID: UUID, goals: List<StreakGoal>, now: Long): Int =
-    streakFor(userID, goals.map { it.goal }, now, startedAt = startsOf(goals))
+suspend fun currentStreak(userID: UUID, goals: List<StreakGoal>, now: Long): Int {
+    val spans = withRevisions(userID, goals)
+    return streakFor(userID, spans.map { it.goal }, now, startedAt = startsOf(spans), endsAt = endsOf(spans))
+}
 
 /** Per-day outcome reported by [streakHistory]. */
 enum class DayStatus {
@@ -229,7 +272,7 @@ suspend fun streakHistory(userID: UUID, days: Int, now: Long): List<DayStatus> =
 /** [streakHistory], with the goals that decided each day. */
 suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
     require(days > 0) { "days must be positive" }
-    val streakGoals = streakGoalsFor(userID)
+    val streakGoals = withRevisions(userID, streakGoalsFor(userID))
     val goals = streakGoals.map { it.goal }
     val competitionOf = streakGoals.associate { it.goal to it.competition }
     val zone = zoneOf(userID)
@@ -246,6 +289,7 @@ suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
     val (dailyValues, weeklyValues) =
         loadMetricWindows(userID, today, days, dailyGoals, weeklyGoals, zone)
     val firstDays = firstDays(startsOf(streakGoals), zone)
+    val endsAt = endsOf(streakGoals)
     val connected = connectedIntegrations(userID)
     fun GoalDefinition.standing(value: Long) =
         StreakDayGoal(
@@ -262,7 +306,7 @@ suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
         val day = today.minusDays(offset.toLong())
         val dayStart = startMs(day, zone)
         val dayEnd = startMs(day.plusDays(1), zone)
-        val active = goals.activeOn(day, firstDays)
+        val active = goals.activeOn(day, dayStart, firstDays, endsAt)
         val activeWeekly = active.filter { it.period == GoalPeriod.WEEKLY }
         val due = active.filter { it.period == GoalPeriod.DAILY && it.isRequiredOn(day.dayOfWeek) }
         val daily = due.map { goal -> goal.standing(dailyValues.getValue(goal).sumInRange(dayStart, dayEnd)) }

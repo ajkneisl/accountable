@@ -128,14 +128,18 @@ data class GoalCompetition(
 )
 
 /**
- * One Monday-anchored week of a goal's metric, returned by [GOAL_WEEK_ROUTE].
+ * One Monday-anchored week of a goal's metric, returned by [GOAL_WEEK_ROUTE]. The goal is as it
+ * stood that week: an edit made since only applies from the week it was made in.
  *
  * @param weekStart Monday 00:00 (ms epoch) of the week, in the user's timezone.
  * @param weekEnd The following Monday 00:00 (ms epoch), exclusive.
  * @param vals Per-day metric values for the seven days of the week, Monday first.
  * @param total Sum of [vals] — the goal's progress for that week.
- * @param target The goal's target (interpreted per [period]).
+ * @param target The goal's target that week (interpreted per [period]).
  * @param period The goal's reset cadence.
+ * @param minWorkoutMin Shortest workout that counted that week; null counted every one.
+ * @param requiredDays Weekdays the goal was due that week, 0 = Monday.
+ * @param workoutTypes Workout types that counted that week; null counted every type.
  */
 @Serializable
 data class GoalWeekResponse(
@@ -145,6 +149,9 @@ data class GoalWeekResponse(
     val total: Long,
     val target: Long,
     val period: GoalPeriod,
+    val minWorkoutMin: Long? = null,
+    val requiredDays: List<Int> = daysIn(EVERY_DAY),
+    val workoutTypes: List<WorkoutType>? = null,
 )
 
 /** Longest minimum workout length a goal accepts: a day. */
@@ -301,14 +308,18 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
     val offset = call.request.queryParameters["offset"]?.toIntOrNull() ?: 0
     if (offset < 0) Error.text("offset must not be negative")
 
+    val zone = zoneOf(userID)
+    val (weekStart, weekEnd) = weekWindow(System.currentTimeMillis(), zone, offset)
+
+    // A personal goal as it stood that week: edits since then only apply from their own week.
     val goal: GoalDefinition =
         when (val competitionID = call.request.queryParameters["competition"]) {
-            null -> goalFor(userID, integration, metric, period)
+            null ->
+                goalFor(userID, integration, metric, period)
+                    ?.definitionAt(goalRevisionsFor(userID), weekStart)
             else -> competitionGoalFor(userID, competitionID, integration, metric, period)
         } ?: Error.notFound("goal")
 
-    val zone = zoneOf(userID)
-    val (weekStart, weekEnd) = weekWindow(System.currentTimeMillis(), zone, offset)
     val vals = weekValues(userID, goal, weekStart, zone)
 
     call.respond(
@@ -319,13 +330,17 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
             total = vals.sum(),
             target = goal.target,
             period = goal.period,
+            minWorkoutMin = goal.minWorkoutMin,
+            requiredDays = daysIn(goal.requiredDays),
+            workoutTypes = goal.workoutTypes?.sorted(),
         )
     )
 }
 
 /**
  * PATCH /api/goals/{integration}/{metric}/{period} — change a goal's target, color, minimum workout
- * length, required days and/or workout types; responds with the updated goal.
+ * length, required days and/or workout types; responds with the updated goal. The change applies
+ * from the current week on; earlier weeks keep the goal as it was (see [GoalRevisions]).
  */
 private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()

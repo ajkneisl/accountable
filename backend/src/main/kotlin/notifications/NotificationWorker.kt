@@ -77,7 +77,7 @@ object NotificationWorker {
             when (kind) {
                 NotificationKind.GOALS_STATUS -> listOfNotNull(goalsStatus(userID, now))
                 NotificationKind.STREAK_RISK -> listOfNotNull(streakRisk(userID, now))
-                NotificationKind.COMPETITION_RECAP -> competitionRecaps(userID, now)
+                NotificationKind.COMPETITION_RECAP -> listOfNotNull(competitionRecap(userID, now))
                 NotificationKind.COMPETITION_STANDINGS -> listOfNotNull(competitionStandings(userID, now))
                 // Sent as they happen; never in `due`.
                 NotificationKind.FEED_LIKES,

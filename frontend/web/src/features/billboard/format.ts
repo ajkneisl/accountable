@@ -66,7 +66,8 @@ export function integrationVisual(integration: string) {
 /** Pretty unit name for a (integration, metric) pair. */
 export function unitLabel(integration: string, metric: string): string {
     if (integration === "github" && metric === "commits") return "commits"
-    if (integration === "leetcode") return `${metric} problems`
+    if (integration === "leetcode")
+        return metric === "any" ? "problems" : `${metric} problems`
     if (integration === "chess_com") return metric === "wins" ? "wins" : "games"
     // A distance goal's metric is the unit it was set in.
     if (integration === "apple_distance") return metric === "mi" ? "mi" : "km"

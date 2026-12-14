@@ -7,6 +7,7 @@ import features.competition.createCompetition
 import features.competition.joinCompetition
 import features.competition.upsertCompetitionGoal
 import features.goals.GoalPeriod
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.MS_PER_DAY
 import features.goals.upsertGoal
@@ -44,7 +45,7 @@ import notifications.screenTimeUrgentFrom
 import notifications.workoutProgress
 import notifications.NotificationWorker
 import notifications.PushDevices
-import notifications.competitionRecaps
+import notifications.competitionRecap
 import features.goals.dayMask
 import integrations.AppleSleepTable
 import integrations.ScreenTimeTable
@@ -82,6 +83,7 @@ class NotificationTest {
                 Users,
                 UserIntegrations,
                 Goals,
+                GoalRevisions,
                 Habits,
                 HabitCheckins,
                 Competitions,
@@ -109,6 +111,7 @@ class NotificationTest {
             Competitions.deleteAll()
             HabitCheckins.deleteAll()
             Habits.deleteAll()
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             AppleStepsTable.deleteAll()
             AppleSleepTable.deleteAll()
@@ -284,10 +287,11 @@ class NotificationTest {
 
         assertEquals(
             "You won last week with 1 of 1 goals hit.",
-            competitionRecaps(winner, now).single().body,
+            competitionRecap(winner, now)!!.body,
         )
-        val recap = competitionRecaps(other, now).single()
-        assertEquals("/competition/${competition.id}", recap.path)
+        val recap = competitionRecap(other, now)!!
+        assertEquals("Steps", recap.title)
+        assertEquals("/recap", recap.path)
         assertEquals(
             "You finished 2nd of 2 with 0 of 1 goals hit. winner took 1st with 1.",
             recap.body,
@@ -300,7 +304,34 @@ class NotificationTest {
         val competition = createCompetition(user, "Solo")
         upsertCompetitionGoal(competition.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
 
-        assertTrue(competitionRecaps(user, now).isEmpty())
+        assertNull(competitionRecap(user, now))
+    }
+
+    @Test
+    fun `competition recap sums up every competition in one push`() = runBlocking {
+        val me = newUser("me")
+        val rival = newUser("rival")
+        val steps = createCompetition(me, "Steps")
+        val walks = createCompetition(rival, "Walks")
+        joinCompetition(rival, steps.id)
+        joinCompetition(me, walks.id)
+        upsertCompetitionGoal(steps.id, "apple_steps", "steps", GoalPeriod.DAILY, 1_000)
+        upsertCompetitionGoal(walks.id, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+        // Last week, Mon–Sun: I met Steps' goal every day; only rival met Walks'.
+        (-9..-3).forEach { seedSteps(me, it, 1_000) }
+        (-9..-3).forEach { seedSteps(rival, it, 5_000) }
+
+        val push = competitionRecap(me, now)!!
+        assertEquals("Last week's results", push.title)
+        assertEquals("/recap", push.path)
+        assertTrue(
+            push.body in
+                listOf(
+                    "You tied for 1st in Steps and finished 2nd of 2 in Walks.",
+                    "You finished 2nd of 2 in Walks and tied for 1st in Steps.",
+                ),
+            push.body,
+        )
     }
 
     @Test

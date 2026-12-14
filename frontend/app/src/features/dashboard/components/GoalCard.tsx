@@ -149,6 +149,23 @@ export function GoalCard({
 
     const week = offset === 0 ? seedWeek : fetchedWeek
 
+    // The goal as it stood in the week shown: an edit only applies from the
+    // week it was made in, so a past week keeps the target, days and workout
+    // filters it was held to. Missing fields are the server's defaults.
+    const shown: Goal = useMemo(
+        () =>
+            offset === 0 || !fetchedWeek
+                ? goal
+                : {
+                      ...goal,
+                      target: fetchedWeek.target,
+                      minWorkoutMin: fetchedWeek.minWorkoutMin ?? null,
+                      requiredDays: fetchedWeek.requiredDays ?? null,
+                      workoutTypes: fetchedWeek.workoutTypes ?? null
+                  },
+        [goal, offset, fetchedWeek]
+    )
+
     // Only days since the goal was created are its to show. A week before the
     // one it was created in has nothing; that week counts from the day it was.
     const shownStart = localWeekStart(offset)
@@ -163,7 +180,7 @@ export function GoalCard({
         firstDay > 0
             ? vals.slice(firstDay).reduce((sum, v) => sum + v, 0)
             : (week?.total ?? goal.progress)
-    const weeklyTarget = weeklyTargetFor(goal)
+    const weeklyTarget = weeklyTargetFor(shown)
 
     // Daily goals read per day, not as a ×7 weekly sum: the headline is today's
     // value (a past week's daily average) against the daily target, and the
@@ -171,12 +188,12 @@ export function GoalCard({
     // are scored.
     const daily = goal.period === "DAILY"
     const daysCounted = offset === 0 ? localWeekday() + 1 : 7
-    const dueDays = requiredDaysOf(goal).filter(
+    const dueDays = requiredDaysOf(shown).filter(
         (d) => d >= firstDay && d < daysCounted
     )
     const dueVals = dueDays.map((d) => vals[d] ?? 0)
     const daysHit = dueVals.filter((v) =>
-        meetsTarget(goal, v, goal.target, goal.connected)
+        meetsTarget(shown, v, shown.target, goal.connected)
     ).length
     const headline =
         day !== null
@@ -196,7 +213,7 @@ export function GoalCard({
     const pace =
         offset !== 0 ? weeklyTarget : (weeklyTarget * daysOver) / (7 - firstDay)
     const weekPct = Math.round((total / Math.max(1, weeklyTarget)) * 100)
-    const onPace = meetsTarget(goal, total, pace, goal.connected)
+    const onPace = meetsTarget(shown, total, pace, goal.connected)
 
     // Noon, so a DST change can't tip the label onto the neighbouring day.
     const dayLabel =
@@ -216,7 +233,7 @@ export function GoalCard({
                 />
                 <View className="flex-1">
                     <Text className="text-base font-semibold tracking-tight text-ink">
-                        {goalTitle(goal)}
+                        {goalTitle(shown)}
                     </Text>
                     {/* How the week (or a picked day) is going. The title and
                         icon already say the source, and the page's heading
@@ -259,7 +276,7 @@ export function GoalCard({
                             // line under the title names the day.
                             <Text className="text-[11px] text-ink-3">
                                 {daily
-                                    ? `/ ${formatAmount(goal.integration, goal.metric, goal.target)} ${unit}`
+                                    ? `/ ${formatAmount(goal.integration, goal.metric, shown.target)} ${unit}`
                                     : unit}
                             </Text>
                         ) : (
@@ -268,7 +285,7 @@ export function GoalCard({
                                 {formatAmount(
                                     goal.integration,
                                     goal.metric,
-                                    daily ? goal.target : weeklyTarget
+                                    daily ? shown.target : weeklyTarget
                                 )}{" "}
                                 {unit}
                                 {/* Today's figure goes unsaid; only a figure that
@@ -298,9 +315,9 @@ export function GoalCard({
                 <>
                     <WeekChart
                         vals={vals}
-                        target={dailyTargetFor(goal)}
+                        target={dailyTargetFor(shown)}
                         limit={limit}
-                        requiredDays={requiredDaysOf(goal)}
+                        requiredDays={requiredDaysOf(shown)}
                         color={goalFill(goal, scheme)}
                         selected={day}
                         onSelect={(d) =>

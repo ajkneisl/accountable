@@ -4,7 +4,7 @@ import { request, type ApiConfig } from "../http"
  * The notifications a user can switch off, sent at their local time unless noted:
  * - GOALS_STATUS: 5pm, how today's goals and habits stand
  * - STREAK_RISK: 9pm, a streak that ends at midnight unless today is finished
- * - COMPETITION_RECAP: Monday 9am, where they finished last week in each competition
+ * - COMPETITION_RECAP: Monday 9am, where they finished last week, all competitions in one push
  * - FEED_LIKES: as it happens, someone liked one of their feed updates
  * - COMPETITION_STANDINGS: 1pm Tuesday to Sunday, where they stand this week
  * - WORKOUT_PROGRESS: as it happens, workout goal progress after a workout

@@ -27,7 +27,7 @@ enum class NotificationKind {
     /** 9pm: a goal or habit streak that ends at midnight unless today is finished. */
     STREAK_RISK,
 
-    /** Monday morning: where the user finished last week in each competition. */
+    /** Monday morning: where the user finished last week, all competitions in one push. */
     COMPETITION_RECAP,
 
     /** As it happens, not scheduled: someone liked one of the user's feed cards. */

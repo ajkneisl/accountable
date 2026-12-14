@@ -2,6 +2,7 @@ package com.accountable.features
 
 import features.goals.Goal
 import features.goals.GoalPeriod
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.MS_PER_DAY
 import features.goals.currentWindow
@@ -76,6 +77,7 @@ class StreakTest {
                 Users,
                 UserIntegrations,
                 Goals,
+                GoalRevisions,
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
@@ -90,6 +92,7 @@ class StreakTest {
             GitHubTable.deleteAll()
             ScreenTimeTable.deleteAll()
             LeetCodeTable.deleteAll()
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             Users.deleteAll()
         }
@@ -545,5 +548,49 @@ class StreakTest {
         assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 3, 2, true)), days[1].goals)
         assertEquals(DayStatus.MISS, days[2].status)
         assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 1, 2, false)), days[2].goals)
+    }
+
+    /** Record that [userID]'s github commits goal had [target] for every week before [validUntil]. */
+    private fun reviseCommits(userID: UUID, period: GoalPeriod, target: Long, validUntil: Long) = transaction {
+        GoalRevisions.insert {
+            it[GoalRevisions.userID] = userID
+            it[integration] = "github"
+            it[metric] = "commits"
+            it[GoalRevisions.period] = period
+            it[GoalRevisions.validUntil] = validUntil
+            it[GoalRevisions.target] = target
+        }
+    }
+
+    @Test
+    fun `an edit to a daily goal leaves earlier weeks judged by the old target`() = runBlocking {
+        // Raised from 1 to 2 commits a day this week (Monday is offset -2).
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 2)
+        backdateGoals(user)
+        reviseCommits(user, GoalPeriod.DAILY, 1, dayStart(-2))
+        for (offset in -5..-3) seedGithub(user, offset, 1)
+        for (offset in -2..-1) seedGithub(user, offset, 2)
+
+        // Last week's single commits still met the goal as it was then.
+        assertEquals(5, currentStreak(user, now))
+        val days = streakDays(user, days = 4, now = now)
+        assertEquals(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 1, 1, true), days[0].goals.single())
+        assertEquals(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 2, 2, true), days[1].goals.single())
+    }
+
+    @Test
+    fun `an edit to a weekly goal leaves last week judged by the old target`() = runBlocking {
+        // Raised from 3 to 10 commits a week this week: last week's 3 still met it.
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 10)
+        backdateGoals(user, createdAt = dayStart(-9))
+        reviseCommits(user, GoalPeriod.WEEKLY, 3, dayStart(-2))
+        seedGithub(user, -4, 3)
+
+        val sunday = streakDays(user, days = 4, now = now)[0]
+        assertEquals(DayStatus.ON, sunday.status)
+        assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.WEEKLY, 3, 3, true)), sunday.goals)
+        assertEquals(10, currentStreak(user, now))
     }
 }

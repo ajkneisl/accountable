@@ -69,6 +69,7 @@ import features.feed.FeedComments
 import features.feed.FeedLikes
 import features.feed.FeedPosts
 import features.goals.GoalPeriod
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.habits.HabitCheckins
 import features.habits.Habits
@@ -100,6 +101,7 @@ class AdminTest {
                 CompetitionGoals,
                 UserReports,
                 Goals,
+                GoalRevisions,
                 Habits,
                 HabitCheckins,
                 FeedPosts,
@@ -119,6 +121,7 @@ class AdminTest {
             FeedPosts.deleteAll()
             HabitCheckins.deleteAll()
             Habits.deleteAll()
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             UserReports.deleteAll()
             CompetitionGoals.deleteAll()

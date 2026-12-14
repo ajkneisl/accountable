@@ -77,7 +77,11 @@ export interface UpdateGoalRequest {
     workoutTypes?: WorkoutType[]
 }
 
-/** One Monday-anchored week of a goal's metric, returned by {@link getGoalWeek}. */
+/**
+ * One Monday-anchored week of a goal's metric, returned by {@link getGoalWeek}. The goal is as it
+ * stood that week: an edit only applies from the week it was made in, so a past week keeps the
+ * target, days and workout filters it was held to.
+ */
 export interface GoalWeek {
     /** Monday 00:00 (ms epoch) of the week, in the user's timezone. */
     weekStart: number
@@ -87,8 +91,15 @@ export interface GoalWeek {
     vals: number[]
     /** Sum of {@link vals} — the goal's progress for that week. */
     total: number
+    /** The goal's target that week. */
     target: number
     period: GoalPeriod
+    /** Shortest workout that counted that week; null counted every one. */
+    minWorkoutMin?: number | null
+    /** Weekdays the goal was due that week, 0 = Monday. */
+    requiredDays?: number[] | null
+    /** Workout types that counted that week; null counted every type. */
+    workoutTypes?: WorkoutType[] | null
 }
 
 export const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]

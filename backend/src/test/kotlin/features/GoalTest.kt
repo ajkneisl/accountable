@@ -1,11 +1,15 @@
 package com.accountable.features
 
 import features.goals.GoalPeriod
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.dayMask
 import features.goals.daysIn
 import features.goals.deleteGoal
+import features.goals.definitionAt
 import features.goals.goalFor
+import features.goals.goalRevisionsFor
+import features.goals.weekWindow
 import features.goals.updateGoal
 import features.goals.upsertGoal
 import features.habits.HabitColor
@@ -22,6 +26,7 @@ import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.update
 import user.Users
 import user.createUser
 
@@ -35,7 +40,8 @@ class GoalTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, Goals)
+            SchemaUtils.create(Users, Goals, GoalRevisions)
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             Users.deleteAll()
         }
@@ -156,5 +162,54 @@ class GoalTest {
             workoutTypes = WorkoutType.entries.toSet(),
         )
         assertNull(stored())
+    }
+
+    /** Move [userID]'s goals back a month, so they predate the current week. */
+    private fun backdate(userID: UUID) = transaction {
+        Goals.update({ Goals.userID eq userID }) {
+            it[createdAt] = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        }
+    }
+
+    @Test
+    fun `an edit keeps the goal as it was for earlier weeks`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1)
+        backdate(user)
+        val weekStart = weekWindow(System.currentTimeMillis(), java.time.ZoneOffset.UTC, 0).first
+
+        updateGoal(user, "github", "commits", GoalPeriod.DAILY, 3, null, requiredDays = dayMask(listOf(0)))
+        // A second edit the same week doesn't replace what last week was held to.
+        updateGoal(user, "github", "commits", GoalPeriod.DAILY, 5, null)
+
+        val revision = goalRevisionsFor(user).single()
+        assertEquals(1, revision.target)
+        assertEquals(daysIn(0b1111111), daysIn(revision.requiredDays))
+        assertEquals(weekStart, revision.validUntil)
+
+        val goal = goalFor(user, "github", "commits", GoalPeriod.DAILY)!!
+        val revisions = goalRevisionsFor(user)
+        assertEquals(1, goal.definitionAt(revisions, weekStart - 1).target)
+        assertEquals(5, goal.definitionAt(revisions, weekStart).target)
+
+        // Recreating the goal starts it fresh.
+        assertTrue(deleteGoal(user, "github", "commits", GoalPeriod.DAILY))
+        assertTrue(goalRevisionsFor(user).isEmpty())
+    }
+
+    @Test
+    fun `no revision is kept for a color change or a goal made this week`() = runBlocking {
+        val user = newUser()
+        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 1)
+        updateGoal(user, "github", "commits", GoalPeriod.DAILY, 4, null)
+        upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 5)
+        backdate(user)
+        updateGoal(user, "github", "commits", GoalPeriod.WEEKLY, null, HabitColor.PLUM)
+        upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 5)
+        assertTrue(goalRevisionsFor(user).isEmpty())
+
+        // Replacing an older goal through create counts as an edit.
+        upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 8)
+        assertEquals(5, goalRevisionsFor(user).single().target)
     }
 }

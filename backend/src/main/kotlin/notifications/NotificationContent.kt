@@ -152,23 +152,30 @@ suspend fun streakRisk(userID: UUID, now: Long): Push? {
     return Push("Keep your streak alive", lines.joinToString(" "), path = path, thread = "streak-risk")
 }
 
+/** The app's sheet of last week's rankings in every competition, which the recap opens. */
+private const val RECAP_PATH = "/recap"
+
 /**
- * Where [userID] finished last week in each of their competitions that has goals and someone to
- * compete against. Members are ranked as on the board: by goals hit, then streak.
+ * Where [userID] finished last week across their competitions that have goals and someone to
+ * compete against, as one push that opens the app's rankings sheet; null if there are none. With a
+ * single competition it says how that one went; with more it sums up each. Members are ranked as
+ * on the board: by goals hit, then streak.
  */
-suspend fun competitionRecaps(userID: UUID, now: Long): List<Push> =
-    competitionsFor(userID).mapNotNull { competition ->
-        val goals = goalsForCompetition(competition.id)
-        val members = membersOf(competition.id)
-        if (goals.isEmpty() || members.size < 2) return@mapNotNull null
+suspend fun competitionRecap(userID: UUID, now: Long): Push? {
+    val recaps =
+        competitionsFor(userID).mapNotNull { competition ->
+            val goals = goalsForCompetition(competition.id)
+            if (goals.isEmpty() || membersOf(competition.id).size < 2) return@mapNotNull null
+            val placing =
+                placingOf(competition, goals, userID, now, weeksAgo = 1) { goal, vals, firstDay, connected ->
+                    goal.metWeek(vals, firstDay, connected)
+                }
+            Triple(competition, goals.size, placing)
+        }
 
-        val placing =
-            placingOf(competition, goals, userID, now, weeksAgo = 1) { goal, vals, firstDay, connected ->
-                goal.metWeek(vals, firstDay, connected)
-            }
+    recaps.singleOrNull()?.let { (competition, goalCount, placing) ->
         val (me, rank, size, tiedWith, leader) = placing
-        val hit = "${me.hits} of ${goals.size} goals hit"
-
+        val hit = "${me.hits} of $goalCount goals hit"
         val body =
             when {
                 rank == 1 && tiedWith.isEmpty() -> "You won last week with $hit."
@@ -177,8 +184,26 @@ suspend fun competitionRecaps(userID: UUID, now: Long): List<Push> =
                     "You finished ${ordinal(rank)} of $size with $hit. " +
                         "${leader.username} took 1st with ${leader.hits}."
             }
-        competitionPush(competition, body)
+        return Push(competition.name, body, path = RECAP_PATH, thread = "competition-recap")
     }
+    if (recaps.isEmpty()) return null
+
+    val results =
+        recaps.map { (competition, _, placing) ->
+            val (_, rank, size, tiedWith) = placing
+            when {
+                rank == 1 && tiedWith.isEmpty() -> "won ${competition.name}"
+                rank == 1 -> "tied for 1st in ${competition.name}"
+                else -> "finished ${ordinal(rank)} of $size in ${competition.name}"
+            }
+        }
+    return Push(
+        "Last week's results",
+        "You ${listed(results)}.",
+        path = RECAP_PATH,
+        thread = "competition-recap",
+    )
+}
 
 /**
  * Where [userID] stands so far this week across their competitions that have goals and someone to
@@ -514,6 +539,7 @@ private fun unit(goal: GoalDefinition, value: Long): String {
         goal.integration == "chess_com" -> if (one) "game" else "games"
         // The metric is the unit the goal was set in: "km" or "mi".
         goal.integration == "apple_distance" -> goal.metric
+        goal.integration == "leetcode" && goal.metric == "any" -> if (one) "problem" else "problems"
         goal.integration == "leetcode" -> if (one) "${goal.metric} problem" else "${goal.metric} problems"
         goal.metric == "workouts" -> if (one) "workout" else "workouts"
         goal.metric == "calories" -> "calories"

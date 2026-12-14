@@ -63,6 +63,17 @@ export default function AppLayout() {
                                 <Stack.Screen name="post/[id]" />
                                 <Stack.Screen name="settings" />
                                 <Stack.Screen
+                                    name="recap"
+                                    options={{
+                                        presentation: "formSheet",
+                                        sheetAllowedDetents: [0.75, 1],
+                                        sheetGrabberVisible: true,
+                                        contentStyle: {
+                                            backgroundColor: colors.bg
+                                        }
+                                    }}
+                                />
+                                <Stack.Screen
                                     name="account"
                                     options={{
                                         presentation: "formSheet",

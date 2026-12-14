@@ -36,6 +36,7 @@ import features.feed.likePost
 import features.feed.syncFeedPosts
 import features.feed.unlikePost
 import features.goals.GoalPeriod
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.upsertGoal
 import integrations.AppleDistanceTable
@@ -161,6 +162,7 @@ class FeedTest {
                 UserIdentities,
                 UserIntegrations,
                 Goals,
+                GoalRevisions,
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
@@ -200,6 +202,7 @@ class FeedTest {
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()
+            GoalRevisions.deleteAll()
             Goals.deleteAll()
             UserIntegrations.deleteAll()
             RefreshTokens.deleteAll()

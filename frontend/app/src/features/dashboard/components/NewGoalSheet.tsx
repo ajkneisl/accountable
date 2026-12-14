@@ -65,6 +65,7 @@ const SOURCES: Source[] = [
         tile: "lime",
         optionLabel: "Difficulty",
         metrics: [
+            { metric: "any", label: "Any" },
             { metric: "easy", label: "Easy" },
             { metric: "medium", label: "Medium" },
             { metric: "hard", label: "Hard" }

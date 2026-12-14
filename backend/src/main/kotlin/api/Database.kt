@@ -3,6 +3,7 @@ package api
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
+import features.goals.GoalRevisions
 import features.goals.Goals
 import features.habits.HabitCheckins
 import features.habits.Habits
@@ -80,6 +81,7 @@ fun initDb() {
             UserIdentities,
             UserIntegrations,
             Goals,
+            GoalRevisions,
             Habits,
             HabitCheckins,
             Competitions,

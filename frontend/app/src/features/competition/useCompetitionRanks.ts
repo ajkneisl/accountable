@@ -1,7 +1,7 @@
-// Where the user stands in each of their competitions this week, for the
-// Competitions tab's rows. The list endpoint only has names, so this loads each
-// competition's members and current week and ranks them the way its Weekly page
-// does.
+// Where the user stands in each of their competitions, for the Competitions
+// tab's rows (this week) and the Monday recap sheet (last week). The list
+// endpoint only has names, so this loads each competition's members and week and
+// ranks them the way its Weekly page does.
 
 import { useEffect, useState } from "react"
 import {
@@ -10,6 +10,8 @@ import {
     getCompetitionWeek,
     useApi
 } from "@shared/index"
+import type { Scheme } from "../../theme"
+import { buildColorMap } from "./colors"
 import { computeStandings, type MemberStanding } from "./standings"
 
 /** Competitions ranked per load; each costs two requests. */
@@ -30,10 +32,16 @@ export function ordinal(n: number): string {
     return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`
 }
 
-/** Each competition's {@link CompetitionRank} by id, filled in as they load. */
+/**
+ * Each competition's {@link CompetitionRank} by id, filled in as they load, for
+ * the week [offset] weeks back (0 = this week, ranked by pace; earlier weeks by
+ * goals met). Members are in their colors for [scheme].
+ */
 export function useCompetitionRanks(
     competitions: CompetitionSummary[],
-    meID: string | undefined
+    meID: string | undefined,
+    offset = 0,
+    scheme: Scheme = "light"
 ): Record<string, CompetitionRank> {
     const api = useApi()
     const [ranks, setRanks] = useState<Record<string, CompetitionRank>>({})
@@ -41,12 +49,20 @@ export function useCompetitionRanks(
     useEffect(() => {
         let cancelled = false
         for (const { id } of competitions.slice(0, MAX_COMPETITIONS)) {
-            Promise.all([getCompetition(api, id), getCompetitionWeek(api, id)])
+            Promise.all([
+                getCompetition(api, id),
+                getCompetitionWeek(api, id, offset)
+            ])
                 .then(([detail, week]) => {
                     if (cancelled) return
                     const standings =
                         week.goals.length > 0
-                            ? computeStandings(detail, week, true, {})
+                            ? computeStandings(
+                                  detail,
+                                  week,
+                                  offset === 0,
+                                  buildColorMap(detail.members, scheme)
+                              )
                             : []
                     const place = standings.findIndex((s) => s.userID === meID)
                     setRanks((known) => ({
@@ -65,7 +81,7 @@ export function useCompetitionRanks(
         return () => {
             cancelled = true
         }
-    }, [api, competitions, meID])
+    }, [api, competitions, meID, offset, scheme])
 
     return ranks
 }

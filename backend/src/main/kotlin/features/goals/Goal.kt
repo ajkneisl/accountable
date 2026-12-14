@@ -9,6 +9,7 @@ import java.util.UUID
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.selectAll
@@ -16,6 +17,7 @@ import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.upsert
 import kotlinx.serialization.Serializable
 import user.Users
+import user.zoneOf
 
 /** How often a [Goal] resets. */
 @Serializable
@@ -90,7 +92,7 @@ data class Goal(
 /**
  * Insert or replace a goal. Idempotent on (userID, integration, metric, period). A replaced goal
  * keeps its color and creation time but takes the new [minWorkoutMin], [requiredDays] and
- * [workoutTypes].
+ * [workoutTypes] from this week on: weeks before it keep the goal as it was (see [GoalRevisions]).
  */
 suspend fun upsertGoal(
     userID: UUID,
@@ -101,28 +103,36 @@ suspend fun upsertGoal(
     minWorkoutMin: Long? = null,
     requiredDays: Int = EVERY_DAY,
     workoutTypes: Set<WorkoutType>? = null,
-): Goal = suspendTransaction {
-    // An existing goal keeps its createdAt: the Goals tab shows nothing from before it.
-    Goals.upsert(onUpdateExclude = listOf(Goals.createdAt)) {
-        it[Goals.userID] = userID
-        it[Goals.integration] = integration
-        it[Goals.metric] = metric
-        it[Goals.period] = period
-        it[Goals.target] = target
-        it[Goals.createdAt] = System.currentTimeMillis()
-        it[Goals.minWorkoutMin] = minWorkoutMin
-        it[Goals.requiredDays] = requiredDays
-        it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
-    }
-    Goals.selectAll()
-        .where {
-            (Goals.userID eq userID) and
-                (Goals.integration eq integration) and
-                (Goals.metric eq metric) and
-                (Goals.period eq period)
+): Goal {
+    val weekStart = weekWindow(System.currentTimeMillis(), zoneOf(userID), 0).first
+    return suspendTransaction {
+        val next =
+            Goal(
+                userID,
+                integration,
+                metric,
+                period,
+                target,
+                createdAt = 0,
+                minWorkoutMin = minWorkoutMin,
+                requiredDays = requiredDays,
+                workoutTypes = normalizeWorkoutTypes(workoutTypes),
+            )
+        findGoal(userID, integration, metric, period)?.let { keepRevision(it, next, weekStart) }
+        // An existing goal keeps its createdAt: the Goals tab shows nothing from before it.
+        Goals.upsert(onUpdateExclude = listOf(Goals.createdAt)) {
+            it[Goals.userID] = userID
+            it[Goals.integration] = integration
+            it[Goals.metric] = metric
+            it[Goals.period] = period
+            it[Goals.target] = target
+            it[Goals.createdAt] = System.currentTimeMillis()
+            it[Goals.minWorkoutMin] = minWorkoutMin
+            it[Goals.requiredDays] = requiredDays
+            it[Goals.workoutTypes] = encodeWorkoutTypes(next.workoutTypes)
         }
-        .single()
-        .toEntity<Goal>()
+        findGoal(userID, integration, metric, period)!!
+    }
 }
 
 /** All goals owned by [userID], newest first. */
@@ -139,7 +149,15 @@ suspend fun goalFor(
     integration: String,
     metric: String,
     period: GoalPeriod,
-): Goal? = suspendTransaction {
+): Goal? = suspendTransaction { findGoal(userID, integration, metric, period) }
+
+/** [goalFor], inside a transaction already open. */
+private fun Transaction.findGoal(
+    userID: UUID,
+    integration: String,
+    metric: String,
+    period: GoalPeriod,
+): Goal? =
     Goals.selectAll()
         .where {
             (Goals.userID eq userID) and
@@ -150,12 +168,14 @@ suspend fun goalFor(
         .limit(1)
         .firstOrNull()
         ?.toEntity<Goal>()
-}
 
 /**
  * Change a goal's target, color, minimum workout length, required days and/or workout types; null
  * fields are left as they are, a [minWorkoutMin] of 0 removes the minimum, and an empty
  * [workoutTypes] counts every type again. Returns true if [userID] has the goal.
+ *
+ * The change holds from the current week (in [userID]'s timezone) on. Weeks before it keep the
+ * goal as it was: see [GoalRevisions].
  */
 suspend fun updateGoal(
     userID: UUID,
@@ -167,30 +187,45 @@ suspend fun updateGoal(
     minWorkoutMin: Long? = null,
     requiredDays: Int? = null,
     workoutTypes: Set<WorkoutType>? = null,
-): Boolean = suspendTransaction {
-    Goals.update({
-        (Goals.userID eq userID) and
-            (Goals.integration eq integration) and
-            (Goals.metric eq metric) and
-            (Goals.period eq period)
-    }) {
-        if (target != null) it[Goals.target] = target
-        if (color != null) it[Goals.color] = color
-        if (minWorkoutMin != null) it[Goals.minWorkoutMin] = minWorkoutMin.takeIf { min -> min > 0 }
-        if (requiredDays != null) it[Goals.requiredDays] = requiredDays
-        if (workoutTypes != null) {
-            it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes.ifEmpty { null }))
-        }
-    } > 0
+): Boolean {
+    val weekStart = weekWindow(System.currentTimeMillis(), zoneOf(userID), 0).first
+    return suspendTransaction {
+        val current = findGoal(userID, integration, metric, period) ?: return@suspendTransaction false
+        val nextTypes =
+            if (workoutTypes != null) normalizeWorkoutTypes(workoutTypes.ifEmpty { null })
+            else current.workoutTypes
+        val next =
+            current.copy(
+                target = target ?: current.target,
+                minWorkoutMin =
+                    if (minWorkoutMin != null) minWorkoutMin.takeIf { it > 0 } else current.minWorkoutMin,
+                requiredDays = requiredDays ?: current.requiredDays,
+                workoutTypes = nextTypes,
+            )
+        keepRevision(current, next, weekStart)
+        Goals.update({
+            (Goals.userID eq userID) and
+                (Goals.integration eq integration) and
+                (Goals.metric eq metric) and
+                (Goals.period eq period)
+        }) {
+            if (target != null) it[Goals.target] = target
+            if (color != null) it[Goals.color] = color
+            if (minWorkoutMin != null) it[Goals.minWorkoutMin] = minWorkoutMin.takeIf { min -> min > 0 }
+            if (requiredDays != null) it[Goals.requiredDays] = requiredDays
+            if (workoutTypes != null) it[Goals.workoutTypes] = encodeWorkoutTypes(nextTypes)
+        } > 0
+    }
 }
 
-/** Delete a single goal. Returns true if a row was removed. */
+/** Delete a single goal, and its [GoalRevisions]. Returns true if a row was removed. */
 suspend fun deleteGoal(
     userID: UUID,
     integration: String,
     metric: String,
     period: GoalPeriod,
 ): Boolean = suspendTransaction {
+    dropRevisions(userID, integration, metric, period)
     Goals.deleteWhere {
         it.run {
             (Goals.userID eq userID) and
