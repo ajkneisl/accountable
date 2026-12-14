@@ -129,28 +129,34 @@ export function formatAmount(
 }
 
 /**
- * Stable identity for a goal or shared goal, used for React keys. A competition goal is
- * prefixed with its competition, so it can't collide with a personal goal (or
- * another competition's) on the same metric; personal keys are unchanged.
+ * Stable identity for a goal or shared goal, used for React keys: its own ID,
+ * since several goals can share a metric. Without one (a server from before
+ * goals had IDs), its integration, metric and period, prefixed with its
+ * competition so it can't collide with a personal goal on the same metric.
  */
 export function goalKey(goal: {
+    id?: string
     integration: string
     metric: string
     period: string
     competition?: { id: string } | null
 }): string {
+    if (goal.id) return goal.id
     const key = `${goal.integration}:${goal.metric}:${goal.period}`
     return goal.competition ? `${goal.competition.id}:${key}` : key
 }
 
-/** "5 commits / week" style label. */
+/** The name a goal was given, or else a "5 commits / week" style label. */
 export function goalTitle(goal: {
+    name?: string | null
     integration: string
     metric: string
     period: string
     target: number
     requiredDays?: number[] | null
 }): string {
+    const name = goal.name?.trim()
+    if (name) return name
     const unit = unitLabel(goal.integration, goal.metric)
     const cadence = goal.period === "DAILY" ? "day" : "week"
     const target = formatAmount(goal.integration, goal.metric, goal.target)

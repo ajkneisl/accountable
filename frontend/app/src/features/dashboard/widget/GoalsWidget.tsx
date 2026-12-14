@@ -33,7 +33,10 @@ import {
 import { createWidget, type WidgetEnvironment } from "expo-widgets"
 
 export interface GoalsWidgetGoal {
-    /** `integration:metric:period`, as in `goalKey`. */
+    /**
+     * `integration:metric:period` (see `legacyGoalKey`), or the goal's ID if
+     * another goal shares its metric.
+     */
     id: string
     /** "5 commits / week" style label; also the option shown in Edit Widget. */
     name: string

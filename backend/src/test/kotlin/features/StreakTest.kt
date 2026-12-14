@@ -553,13 +553,14 @@ class StreakTest {
         assertEquals(listOf(StreakDayGoal("github", "commits", GoalPeriod.DAILY, 1, 2, false)), days[2].goals)
     }
 
-    /** Record that [userID]'s github commits goal had [target] for every week before [validUntil]. */
-    private fun reviseCommits(userID: UUID, period: GoalPeriod, target: Long, validUntil: Long) = transaction {
+    /** Record that [goal], on github commits, had [target] for every week before [validUntil]. */
+    private fun reviseCommits(goal: Goal, target: Long, validUntil: Long) = transaction {
         GoalRevisions.insert {
-            it[GoalRevisions.userID] = userID
+            it[goalID] = goal.id
+            it[GoalRevisions.userID] = goal.userID
             it[integration] = "github"
             it[metric] = "commits"
-            it[GoalRevisions.period] = period
+            it[GoalRevisions.period] = goal.period
             it[GoalRevisions.validUntil] = validUntil
             it[GoalRevisions.target] = target
         }
@@ -569,9 +570,9 @@ class StreakTest {
     fun `an edit to a daily goal leaves earlier weeks judged by the old target`() = runBlocking {
         // Raised from 1 to 2 commits a day this week (Monday is offset -2).
         val user = newUser()
-        upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 2)
+        val goal = upsertGoal(user, "github", "commits", GoalPeriod.DAILY, 2)
         backdateGoals(user)
-        reviseCommits(user, GoalPeriod.DAILY, 1, dayStart(-2))
+        reviseCommits(goal, 1, dayStart(-2))
         for (offset in -5..-3) seedGithub(user, offset, 1)
         for (offset in -2..-1) seedGithub(user, offset, 2)
 
@@ -586,9 +587,9 @@ class StreakTest {
     fun `an edit to a weekly goal leaves last week judged by the old target`() = runBlocking {
         // Raised from 3 to 10 commits a week this week: last week's 3 still met it.
         val user = newUser()
-        upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 10)
+        val goal = upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 10)
         backdateGoals(user, createdAt = dayStart(-9))
-        reviseCommits(user, GoalPeriod.WEEKLY, 3, dayStart(-2))
+        reviseCommits(goal, 3, dayStart(-2))
         seedGithub(user, -4, 3)
 
         val sunday = streakDays(user, days = 4, now = now)[0]

@@ -11,6 +11,7 @@ import {
     goalFill,
     goalKey,
     goalTitle,
+    legacyGoalKey,
     integrationVisual,
     isLimit,
     paceStatusFor,
@@ -33,6 +34,13 @@ function propsFor(
     day: number,
     now: number
 ): GoalsWidgetProps {
+    // Widgets set up before goals had IDs picked them by their metric, so a goal
+    // keeps that while it's the only one on its metric.
+    const onMetric = new Map<string, number>()
+    for (const g of goals) {
+        const key = legacyGoalKey(g)
+        onMetric.set(key, (onMetric.get(key) ?? 0) + 1)
+    }
     const cards = goals.map((g) => {
         const visual = integrationVisual(g.integration)
         // Totals are painted as-is, so they go over in display units (hours of
@@ -61,7 +69,10 @@ function propsFor(
         const daily = g.period === "DAILY"
         const total = daily ? (fresh ? 0 : days[day]) : weekTotal
         return {
-            id: goalKey(g),
+            id:
+                onMetric.get(legacyGoalKey(g)) === 1
+                    ? legacyGoalKey(g)
+                    : goalKey(g),
             // Named after its competition too, so Edit Widget can tell it apart
             // from a personal goal on the same metric.
             name: g.competition

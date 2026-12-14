@@ -156,11 +156,26 @@ export function formatDistance(
 }
 
 /**
- * Stable identity for a goal, used for React keys. A competition goal is
- * prefixed with its competition, so it can't collide with a personal goal (or
- * another competition's) on the same metric; personal keys are unchanged.
+ * Stable identity for a goal, used for React keys and to find it again: its
+ * own ID, since several goals can share a metric. Without one (a server from
+ * before goals had IDs), see {@link legacyGoalKey}.
  */
 export function goalKey(goal: {
+    id?: string
+    integration: string
+    metric: string
+    period: string
+    competition?: { id: string } | null
+}): string {
+    return goal.id ?? legacyGoalKey(goal)
+}
+
+/**
+ * A goal's identity from before goals had IDs: its integration, metric and
+ * period, prefixed with its competition so it can't collide with a personal
+ * goal on the same metric. Two goals on one metric share it.
+ */
+export function legacyGoalKey(goal: {
     integration: string
     metric: string
     period: string
@@ -181,12 +196,25 @@ export function workoutTypesLabel(types: WorkoutType[], full = false): string {
     return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
 }
 
+/** What a goal is called: the name it was given, or else its {@link goalDescription}. */
+export function goalTitle(
+    goal: Pick<Goal, "integration" | "metric" | "period" | "target"> &
+        Partial<
+            Pick<
+                Goal,
+                "minWorkoutMin" | "requiredDays" | "workoutTypes" | "name"
+            >
+        >
+): string {
+    return goal.name?.trim() || goalDescription(goal)
+}
+
 /**
  * "Ship 5 commits / week" style label, with "· Weightlifting" for a goal that
  * only counts some workout types, "· 30+ min" for a minimum workout length and
  * "· Mon, Wed, Fri" for a daily goal that's only due some days.
  */
-export function goalTitle(
+export function goalDescription(
     goal: Pick<Goal, "integration" | "metric" | "period" | "target"> &
         Partial<Pick<Goal, "minWorkoutMin" | "requiredDays" | "workoutTypes">>
 ): string {

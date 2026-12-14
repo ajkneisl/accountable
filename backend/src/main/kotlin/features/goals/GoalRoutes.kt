@@ -3,6 +3,8 @@ package features.goals
 import api.Cache
 import api.Error
 import features.competition.CompetitionGoal
+import features.competition.competitionGoal
+import features.competition.competitionGoalByID
 import features.competition.competitionGoalRevisions
 import features.competition.definitionForWeek
 import features.competition.competitionsFor
@@ -43,6 +45,11 @@ import user.zoneOf
  *   every day.
  * @param workoutTypes For an `apple_fitness` workouts or calories goal, the only workout types that
  *   count toward it. Omit to count every type.
+ * @param name What to call the goal, up to [GOAL_NAME_MAX] characters. Omit, or leave blank, to show
+ *   it by its target and metric. A replaced goal keeps its name.
+ * @param replace Whether to replace the goal already on this integration, metric and period, as
+ *   creating a goal did before there could be several on a metric. Older apps rely on that, so it's
+ *   the default; send false to always add a goal.
  */
 @Serializable
 data class CreateGoalRequest(
@@ -53,11 +60,13 @@ data class CreateGoalRequest(
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int>? = null,
     val workoutTypes: List<WorkoutType>? = null,
+    val replace: Boolean = true,
+    val name: String? = null,
 )
 
 /**
- * Request body for editing a goal. Omitted fields are left unchanged. The goal's integration,
- * metric and period are its identity, so they can't be edited — delete and recreate instead.
+ * Request body for editing a goal. Omitted fields are left unchanged. A goal's integration, metric
+ * and period can't be edited — delete it and make another instead.
  *
  * @param target New positive target count for the goal's period window.
  * @param color New card accent.
@@ -65,6 +74,8 @@ data class CreateGoalRequest(
  *   the minimum.
  * @param requiredDays New weekdays a daily goal is due (0 = Monday … 6 = Sunday).
  * @param workoutTypes New workout types that count toward a workout goal; empty counts every type.
+ * @param name New name, up to [GOAL_NAME_MAX] characters; blank goes back to showing the goal by its
+ *   target and metric.
  */
 @Serializable
 data class UpdateGoalRequest(
@@ -73,11 +84,15 @@ data class UpdateGoalRequest(
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int>? = null,
     val workoutTypes: List<WorkoutType>? = null,
+    val name: String? = null,
 )
 
 /**
  * Goal payload with current-period progress and the last 7 days of raw values.
  *
+ * @param id The goal's own identity, whether a personal goal or a [competition]'s. Several goals can
+ *   share an integration, metric and period.
+ * @param name What the goal is called; null shows it by its target and metric.
  * @param integration Provider name.
  * @param metric Metric key.
  * @param period [GoalPeriod] name.
@@ -99,6 +114,8 @@ data class UpdateGoalRequest(
  */
 @Serializable
 data class GoalResponse(
+    val id: String,
+    val name: String? = null,
     val integration: String,
     val metric: String,
     val period: GoalPeriod,
@@ -195,7 +212,10 @@ private fun validateRequiredDays(period: GoalPeriod, days: List<Int>?) {
     if (days.any { it !in 0..6 }) Error.text("days must be between 0 (Monday) and 6 (Sunday)")
 }
 
-/** POST /api/goals — create or replace a goal for the authenticated user. */
+/**
+ * POST /api/goals — add a goal for the authenticated user, or with [CreateGoalRequest.replace],
+ * replace the one on its metric.
+ */
 private val GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val req = call.receive<CreateGoalRequest>()
@@ -205,18 +225,16 @@ private val GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     validateMinWorkout(req.integration, req.metric, req.minWorkoutMin)
     validateRequiredDays(req.period, req.requiredDays)
     validateWorkoutTypes(req.integration, req.metric, req.workoutTypes)
+    val name = goalName(req.name)
 
+    val requiredDays = req.requiredDays?.let(::dayMask) ?: EVERY_DAY
+    val types = req.workoutTypes?.toSet()
     val goal =
-        upsertGoal(
-            userID,
-            req.integration,
-            req.metric,
-            req.period,
-            req.target,
-            req.minWorkoutMin,
-            req.requiredDays?.let(::dayMask) ?: EVERY_DAY,
-            req.workoutTypes?.toSet(),
-        )
+        if (req.replace) {
+            upsertGoal(userID, req.integration, req.metric, req.period, req.target, req.minWorkoutMin, requiredDays, types)
+        } else {
+            createGoal(userID, req.integration, req.metric, req.period, req.target, req.minWorkoutMin, requiredDays, types, name)
+        }
     Cache.invalidateUser(userID)
     call.respond(buildGoalResponse(userID, goal, System.currentTimeMillis(), zoneOf(userID)))
 }
@@ -251,7 +269,7 @@ suspend fun competitionGoalsView(userID: UUID): List<GoalResponse> {
                 competition.pictureVersion,
             )
         goalsForCompetition(competition.id).map {
-            buildGoalResponse(userID, it, it.createdAt, null, now, zone, source)
+            buildGoalResponse(userID, it, it.id, it.name, it.createdAt, null, now, zone, source)
         }
     }
 }
@@ -261,12 +279,15 @@ private suspend fun buildGoalResponse(
     goal: Goal,
     now: Long,
     zone: java.time.ZoneId,
-): GoalResponse = buildGoalResponse(userID, goal, goal.createdAt, goal.color, now, zone, null)
+): GoalResponse =
+    buildGoalResponse(userID, goal, goal.id, goal.name, goal.createdAt, goal.color, now, zone, null)
 
 /** Compose one goal's full response: current-period progress, last-7-days, and this week. */
 private suspend fun buildGoalResponse(
     userID: UUID,
     goal: GoalDefinition,
+    id: UUID,
+    name: String?,
     createdAt: Long,
     color: HabitColor?,
     now: Long,
@@ -276,6 +297,8 @@ private suspend fun buildGoalResponse(
     val (weekStart, _) = weekWindow(now, zone, 0)
     val weekVals = weekValues(userID, goal, weekStart, zone)
     return GoalResponse(
+        id = id.toString(),
+        name = name,
         integration = goal.integration,
         metric = goal.metric,
         period = goal.period,
@@ -296,16 +319,18 @@ private suspend fun buildGoalResponse(
 }
 
 /**
- * GET /api/goals/{integration}/{metric}/{period}/week?offset=N&competition=ID
+ * GET /api/goals/{id}/week?offset=N
  *
  * Returns the Monday-anchored week of the goal's metric `offset` weeks before the current week
  * (offset 0 = this week, 1 = last week, …). Lets the UI page back through past weeks per goal.
- * Weeks are fixed Monday→Monday windows in the user's timezone. With `competition`, the goal is
- * that competition's (the caller must be a member) rather than the caller's own.
+ * Weeks are fixed Monday→Monday windows in the user's timezone. The goal is the caller's own, or
+ * one of a competition they're in.
+ *
+ * Older apps name the goal as `/{integration}/{metric}/{period}/week`, with `competition=ID` for a
+ * competition's; that's 409 where several goals match.
  */
 private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val (integration, metric, period) = call.goalPath()
 
     val offset = call.request.queryParameters["offset"]?.toIntOrNull() ?: 0
     if (offset < 0) Error.text("offset must not be negative")
@@ -315,15 +340,12 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
 
     // The goal as it stood that week: edits since then only apply from their own week.
     val goal: GoalDefinition =
-        when (val competitionID = call.request.queryParameters["competition"]) {
-            null ->
-                goalFor(userID, integration, metric, period)
-                    ?.definitionAt(goalRevisionsFor(userID), weekStart)
-            else ->
-                competitionGoalFor(userID, competitionID, integration, metric, period)?.let {
-                    it.definitionForWeek(competitionGoalRevisions(it.competitionID), weekEnd)
-                }
-        } ?: Error.notFound("goal")
+        when (val found = call.weekGoal(userID)) {
+            is Goal -> found.definitionAt(goalRevisionsFor(userID), weekStart)
+            is CompetitionGoal ->
+                found.definitionForWeek(competitionGoalRevisions(found.competitionID), weekEnd)
+            else -> Error.notFound("goal")
+        }
 
     val vals = weekValues(userID, goal, weekStart, zone)
 
@@ -343,24 +365,28 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
 }
 
 /**
- * PATCH /api/goals/{integration}/{metric}/{period} — change a goal's target, color, minimum workout
- * length, required days and/or workout types; responds with the updated goal. The change applies
- * from the current week on; earlier weeks keep the goal as it was (see [GoalRevisions]).
+ * PATCH /api/goals/{id} — change a goal's target, color, minimum workout length, required days
+ * and/or workout types; responds with the updated goal. The change applies from the current week
+ * on; earlier weeks keep the goal as it was (see [GoalRevisions]). Older apps name the goal as
+ * `/{integration}/{metric}/{period}`.
  */
 private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val (integration, metric, period) = call.goalPath()
+    val current = call.ownGoal(userID)
+    val (integration, metric, period) = Triple(current.integration, current.metric, current.period)
     val req = call.receive<UpdateGoalRequest>()
     if (
         req.target == null &&
             req.color == null &&
             req.minWorkoutMin == null &&
             req.requiredDays == null &&
-            req.workoutTypes == null
+            req.workoutTypes == null &&
+            req.name == null
     ) {
         Error.text("nothing to update")
     }
     if (req.target != null && req.target <= 0) Error.text("target must be positive")
+    goalName(req.name)
     if (req.minWorkoutMin != 0L) validateMinWorkout(integration, metric, req.minWorkoutMin)
     validateRequiredDays(period, req.requiredDays)
     validateWorkoutTypes(integration, metric, req.workoutTypes, allowEmpty = true)
@@ -368,50 +394,66 @@ private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val updated =
         updateGoal(
             userID,
-            integration,
-            metric,
-            period,
+            current.id,
             req.target,
             req.color,
             req.minWorkoutMin,
             req.requiredDays?.let(::dayMask),
             req.workoutTypes?.toSet(),
+            req.name,
         )
     if (!updated) Error.notFound("goal")
     Cache.invalidateUser(userID)
-    val goal = goalFor(userID, integration, metric, period) ?: Error.notFound("goal")
+    val goal = goalFor(userID, current.id) ?: Error.notFound("goal")
     call.respond(buildGoalResponse(userID, goal, System.currentTimeMillis(), zoneOf(userID)))
 }
 
-/** DELETE /api/goals/{integration}/{metric}/{period} — remove one goal. */
+/**
+ * DELETE /api/goals/{id} — remove one goal. Older apps name it as `/{integration}/{metric}/{period}`.
+ */
 private val GOAL_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val (integration, metric, period) = call.goalPath()
-
-    val removed = deleteGoal(userID, integration, metric, period)
+    val removed = deleteGoal(userID, call.ownGoal(userID).id)
     if (!removed) Error.notFound("goal")
     Cache.invalidateUser(userID)
     call.respond(HttpStatusCode.NoContent)
 }
 
-/** [competitionID]'s goal with this identity, or null if it has none or [userID] isn't a member. */
-private suspend fun competitionGoalFor(
-    userID: UUID,
-    competitionID: String,
-    integration: String,
-    metric: String,
-    period: GoalPeriod,
-): CompetitionGoal? {
-    val id =
-        runCatching { UUID.fromString(competitionID) }.getOrNull()
-            ?: Error.text("invalid competition")
-    if (!isMember(userID, id)) return null
-    return goalsForCompetition(id).find {
-        it.integration == integration && it.metric == metric && it.period == period
-    }
+/**
+ * [userID]'s goal this call names: by `{id}`, or as older apps do, by
+ * `/{integration}/{metric}/{period}` (409 if several match). Not found if they have none.
+ */
+private suspend fun ApplicationCall.ownGoal(userID: UUID): Goal {
+    parameters["id"]?.let { return goalFor(userID, parseGoalID(it)) ?: Error.notFound("goal") }
+    val (integration, metric, period) = goalPath()
+    return goalFor(userID, integration, metric, period) ?: Error.notFound("goal")
 }
 
-/** A goal's identity, as addressed by `/{integration}/{metric}/{period}`. */
+/**
+ * The goal whose week this call asks for, or null if [userID] can't see one: their own, or one of a
+ * competition they're in. By `{id}`, or as older apps do, by `/{integration}/{metric}/{period}`
+ * with `competition=ID` for a competition's (409 if several match).
+ */
+private suspend fun ApplicationCall.weekGoal(userID: UUID): GoalDefinition? {
+    parameters["id"]?.let { raw ->
+        val id = parseGoalID(raw)
+        return goalFor(userID, id)
+            ?: competitionGoalByID(id)?.takeIf { isMember(userID, it.competitionID) }
+    }
+    val (integration, metric, period) = goalPath()
+    val competitionID =
+        request.queryParameters["competition"] ?: return goalFor(userID, integration, metric, period)
+    val competition =
+        runCatching { UUID.fromString(competitionID) }.getOrNull()
+            ?: Error.text("invalid competition")
+    if (!isMember(userID, competition)) return null
+    return competitionGoal(competition, integration, metric, period)
+}
+
+private fun parseGoalID(raw: String): UUID =
+    runCatching { UUID.fromString(raw) }.getOrNull() ?: Error.notFound("goal")
+
+/** A goal's identity, as older apps address it by `/{integration}/{metric}/{period}`. */
 private data class GoalPath(val integration: String, val metric: String, val period: GoalPeriod)
 
 private fun ApplicationCall.goalPath(): GoalPath {
@@ -439,6 +481,10 @@ fun Route.goalRoutes() {
         route("/goals") {
             post("", GOAL_CREATE_ROUTE)
             get("", GOAL_LIST_ROUTE)
+            get("/{id}/week", GOAL_WEEK_ROUTE)
+            patch("/{id}", GOAL_UPDATE_ROUTE)
+            delete("/{id}", GOAL_DELETE_ROUTE)
+            // How older apps name a goal; 409 where several share the metric.
             get("/{integration}/{metric}/{period}/week", GOAL_WEEK_ROUTE)
             patch("/{integration}/{metric}/{period}", GOAL_UPDATE_ROUTE)
             delete("/{integration}/{metric}/{period}", GOAL_DELETE_ROUTE)

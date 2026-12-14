@@ -1,5 +1,6 @@
 package features.goals
 
+import api.Error
 import api.MappedTable
 import api.suspendTransaction
 import api.toEntity
@@ -12,12 +13,25 @@ import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
-import org.jetbrains.exposed.sql.upsert
 import kotlinx.serialization.Serializable
 import user.Users
 import user.zoneOf
+
+/** Longest name a goal can be given. */
+const val GOAL_NAME_MAX = 40
+
+/**
+ * [raw] as a goal's name: trimmed, and null when blank, which shows the goal by its target and
+ * metric instead. A 400 if it's longer than [GOAL_NAME_MAX].
+ */
+fun goalName(raw: String?): String? {
+    val name = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (name.length > GOAL_NAME_MAX) Error.text("name must be at most $GOAL_NAME_MAX characters")
+    return name
+}
 
 /** How often a [Goal] resets. */
 @Serializable
@@ -27,11 +41,13 @@ enum class GoalPeriod {
 }
 
 /**
- * Table that contains [Goal]. One row per (user, integration, metric, period), enforced via the
- * composite primary key.
+ * Table that contains [Goal]. Each goal has its own [id], so a user can have several on the same
+ * metric, e.g. one for weightlifting workouts and one for runs.
  */
 object Goals : Table("goals") {
-    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+    val id = uuid("id").clientDefault { UUID.randomUUID() }
+
+    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE).index()
 
     /** Provider name, matches [integrations.api.Integration.name] (e.g. `"github"`). */
     val integration = varchar("integration", 32)
@@ -58,7 +74,10 @@ object Goals : Table("goals") {
     /** See [GoalDefinition.workoutTypes]: a JSON array of [WorkoutType] names, or null for all. */
     val workoutTypes = text("workout_types").nullable()
 
-    override val primaryKey = PrimaryKey(userID, integration, metric, period)
+    /** What the user calls it; null shows it by its target and metric. */
+    val name = varchar("name", GOAL_NAME_MAX).nullable()
+
+    override val primaryKey = PrimaryKey(id)
 }
 
 /**
@@ -74,6 +93,8 @@ object Goals : Table("goals") {
  * @param minWorkoutMin Shortest workout that counts, for a workouts goal; null counts every one.
  * @param requiredDays Weekdays a daily goal is due; see [GoalDefinition.requiredDays].
  * @param workoutTypes Workout types that count, for a workout goal; null counts every type.
+ * @param name What the user calls it; null shows it by its target and metric.
+ * @param id The goal's own identity: several goals can share a metric and period.
  */
 @MappedTable(Goals::class)
 data class Goal(
@@ -87,12 +108,69 @@ data class Goal(
     override val minWorkoutMin: Long? = null,
     override val requiredDays: Int = EVERY_DAY,
     override val workoutTypes: Set<WorkoutType>? = null,
+    val name: String? = null,
+    val id: UUID = UUID.randomUUID(),
 ) : GoalDefinition
 
 /**
- * Insert or replace a goal. Idempotent on (userID, integration, metric, period). A replaced goal
- * keeps its color and creation time but takes the new [minWorkoutMin], [requiredDays] and
- * [workoutTypes] from this week on: weeks before it keep the goal as it was (see [GoalRevisions]).
+ * 409 for an older app that names a goal by its integration, metric and period, when there are
+ * several goals it could mean.
+ */
+fun ambiguousGoal(): Nothing =
+    throw Error("There's more than one goal on that metric. Update the app to change it.", 409)
+
+/**
+ * Add a new goal for [userID]. Other goals on the same metric are left alone. [name] is as
+ * [goalName] gives it.
+ */
+suspend fun createGoal(
+    userID: UUID,
+    integration: String,
+    metric: String,
+    period: GoalPeriod,
+    target: Long,
+    minWorkoutMin: Long? = null,
+    requiredDays: Int = EVERY_DAY,
+    workoutTypes: Set<WorkoutType>? = null,
+    name: String? = null,
+): Goal = suspendTransaction {
+    insertGoal(userID, integration, metric, period, target, minWorkoutMin, requiredDays, workoutTypes, name)
+}
+
+private fun Transaction.insertGoal(
+    userID: UUID,
+    integration: String,
+    metric: String,
+    period: GoalPeriod,
+    target: Long,
+    minWorkoutMin: Long?,
+    requiredDays: Int,
+    workoutTypes: Set<WorkoutType>?,
+    name: String? = null,
+): Goal {
+    val id = UUID.randomUUID()
+    Goals.insert {
+        it[Goals.id] = id
+        it[Goals.userID] = userID
+        it[Goals.integration] = integration
+        it[Goals.metric] = metric
+        it[Goals.period] = period
+        it[Goals.target] = target
+        it[Goals.createdAt] = System.currentTimeMillis()
+        it[Goals.minWorkoutMin] = minWorkoutMin
+        it[Goals.requiredDays] = requiredDays
+        it[Goals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
+        it[Goals.name] = goalName(name)
+    }
+    return findGoal(userID, id)!!
+}
+
+/**
+ * Add a goal, or replace the one goal [userID] has on this integration, metric and period: how
+ * creating a goal worked before a user could have several on a metric, which older apps still rely
+ * on. A replaced goal keeps its color and creation time but takes the new [minWorkoutMin],
+ * [requiredDays] and [workoutTypes] from this week on: weeks before it keep the goal as it was (see
+ * [GoalRevisions]). With several goals on the metric, it's [ambiguousGoal].
  */
 suspend fun upsertGoal(
     userID: UUID,
@@ -106,32 +184,28 @@ suspend fun upsertGoal(
 ): Goal {
     val weekStart = weekWindow(System.currentTimeMillis(), zoneOf(userID), 0).first
     return suspendTransaction {
+        val matches = findGoals(userID, integration, metric, period)
+        if (matches.size > 1) ambiguousGoal()
+        val current =
+            matches.singleOrNull()
+                ?: return@suspendTransaction insertGoal(
+                    userID, integration, metric, period, target, minWorkoutMin, requiredDays, workoutTypes,
+                )
         val next =
-            Goal(
-                userID,
-                integration,
-                metric,
-                period,
-                target,
-                createdAt = 0,
+            current.copy(
+                target = target,
                 minWorkoutMin = minWorkoutMin,
                 requiredDays = requiredDays,
                 workoutTypes = normalizeWorkoutTypes(workoutTypes),
             )
-        findGoal(userID, integration, metric, period)?.let { keepRevision(it, next, weekStart) }
-        // An existing goal keeps its createdAt: the Goals tab shows nothing from before it.
-        Goals.upsert(onUpdateExclude = listOf(Goals.createdAt)) {
-            it[Goals.userID] = userID
-            it[Goals.integration] = integration
-            it[Goals.metric] = metric
-            it[Goals.period] = period
-            it[Goals.target] = target
-            it[Goals.createdAt] = System.currentTimeMillis()
-            it[Goals.minWorkoutMin] = minWorkoutMin
-            it[Goals.requiredDays] = requiredDays
+        keepRevision(current, next, weekStart)
+        Goals.update({ Goals.id eq current.id }) {
+            it[Goals.target] = next.target
+            it[Goals.minWorkoutMin] = next.minWorkoutMin
+            it[Goals.requiredDays] = next.requiredDays
             it[Goals.workoutTypes] = encodeWorkoutTypes(next.workoutTypes)
         }
-        findGoal(userID, integration, metric, period)!!
+        findGoal(userID, current.id)!!
     }
 }
 
@@ -143,21 +217,36 @@ suspend fun goalsFor(userID: UUID): List<Goal> = suspendTransaction {
         .map { it.toEntity<Goal>() }
 }
 
-/** A single goal by its composite key, or null if [userID] has no such goal. */
+/** [userID]'s goal [id], or null if they have no such goal. */
+suspend fun goalFor(userID: UUID, id: UUID): Goal? = suspendTransaction { findGoal(userID, id) }
+
+/**
+ * [userID]'s goal on this integration, metric and period, as older apps name a goal; null if they
+ * have none, [ambiguousGoal] if they have several.
+ */
 suspend fun goalFor(
     userID: UUID,
     integration: String,
     metric: String,
     period: GoalPeriod,
-): Goal? = suspendTransaction { findGoal(userID, integration, metric, period) }
+): Goal? = suspendTransaction {
+    val matches = findGoals(userID, integration, metric, period)
+    if (matches.size > 1) ambiguousGoal()
+    matches.singleOrNull()
+}
 
-/** [goalFor], inside a transaction already open. */
-private fun Transaction.findGoal(
+private fun Transaction.findGoal(userID: UUID, id: UUID): Goal? =
+    Goals.selectAll()
+        .where { (Goals.id eq id) and (Goals.userID eq userID) }
+        .firstOrNull()
+        ?.toEntity<Goal>()
+
+private fun Transaction.findGoals(
     userID: UUID,
     integration: String,
     metric: String,
     period: GoalPeriod,
-): Goal? =
+): List<Goal> =
     Goals.selectAll()
         .where {
             (Goals.userID eq userID) and
@@ -165,32 +254,30 @@ private fun Transaction.findGoal(
                 (Goals.metric eq metric) and
                 (Goals.period eq period)
         }
-        .limit(1)
-        .firstOrNull()
-        ?.toEntity<Goal>()
+        .map { it.toEntity<Goal>() }
 
 /**
- * Change a goal's target, color, minimum workout length, required days and/or workout types; null
- * fields are left as they are, a [minWorkoutMin] of 0 removes the minimum, and an empty
- * [workoutTypes] counts every type again. Returns true if [userID] has the goal.
+ * Change [userID]'s goal [id]: its target, color, minimum workout length, required days, workout
+ * types and/or name; null fields are left as they are, a [minWorkoutMin] of 0 removes the minimum,
+ * an empty [workoutTypes] counts every type again, and a blank [name] goes back to showing it by
+ * its target and metric. Returns true if [userID] has the goal.
  *
  * The change holds from the current week (in [userID]'s timezone) on. Weeks before it keep the
  * goal as it was: see [GoalRevisions].
  */
 suspend fun updateGoal(
     userID: UUID,
-    integration: String,
-    metric: String,
-    period: GoalPeriod,
+    id: UUID,
     target: Long?,
     color: HabitColor?,
     minWorkoutMin: Long? = null,
     requiredDays: Int? = null,
     workoutTypes: Set<WorkoutType>? = null,
+    name: String? = null,
 ): Boolean {
     val weekStart = weekWindow(System.currentTimeMillis(), zoneOf(userID), 0).first
     return suspendTransaction {
-        val current = findGoal(userID, integration, metric, period) ?: return@suspendTransaction false
+        val current = findGoal(userID, id) ?: return@suspendTransaction false
         val nextTypes =
             if (workoutTypes != null) normalizeWorkoutTypes(workoutTypes.ifEmpty { null })
             else current.workoutTypes
@@ -203,35 +290,47 @@ suspend fun updateGoal(
                 workoutTypes = nextTypes,
             )
         keepRevision(current, next, weekStart)
-        Goals.update({
-            (Goals.userID eq userID) and
-                (Goals.integration eq integration) and
-                (Goals.metric eq metric) and
-                (Goals.period eq period)
-        }) {
+        Goals.update({ Goals.id eq id }) {
             if (target != null) it[Goals.target] = target
             if (color != null) it[Goals.color] = color
-            if (minWorkoutMin != null) it[Goals.minWorkoutMin] = minWorkoutMin.takeIf { min -> min > 0 }
+            if (minWorkoutMin != null) it[Goals.minWorkoutMin] = next.minWorkoutMin
             if (requiredDays != null) it[Goals.requiredDays] = requiredDays
             if (workoutTypes != null) it[Goals.workoutTypes] = encodeWorkoutTypes(nextTypes)
+            if (name != null) it[Goals.name] = goalName(name)
         } > 0
     }
 }
 
-/** Delete a single goal, and its [GoalRevisions]. Returns true if a row was removed. */
+/** [updateGoal] for the goal older apps name by its integration, metric and period; see [goalFor]. */
+suspend fun updateGoal(
+    userID: UUID,
+    integration: String,
+    metric: String,
+    period: GoalPeriod,
+    target: Long?,
+    color: HabitColor?,
+    minWorkoutMin: Long? = null,
+    requiredDays: Int? = null,
+    workoutTypes: Set<WorkoutType>? = null,
+): Boolean {
+    val goal = goalFor(userID, integration, metric, period) ?: return false
+    return updateGoal(userID, goal.id, target, color, minWorkoutMin, requiredDays, workoutTypes)
+}
+
+/** Delete [userID]'s goal [id], and its [GoalRevisions]. Returns true if a row was removed. */
+suspend fun deleteGoal(userID: UUID, id: UUID): Boolean = suspendTransaction {
+    if (findGoal(userID, id) == null) return@suspendTransaction false
+    dropRevisions(id)
+    Goals.deleteWhere { it.run { Goals.id eq id } } > 0
+}
+
+/** [deleteGoal] for the goal older apps name by its integration, metric and period; see [goalFor]. */
 suspend fun deleteGoal(
     userID: UUID,
     integration: String,
     metric: String,
     period: GoalPeriod,
-): Boolean = suspendTransaction {
-    dropRevisions(userID, integration, metric, period)
-    Goals.deleteWhere {
-        it.run {
-            (Goals.userID eq userID) and
-                (Goals.integration eq integration) and
-                (Goals.metric eq metric) and
-                (Goals.period eq period)
-        }
-    } > 0
+): Boolean {
+    val goal = goalFor(userID, integration, metric, period) ?: return false
+    return deleteGoal(userID, goal.id)
 }

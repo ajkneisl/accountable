@@ -140,27 +140,24 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             color: GoalColor,
             minWorkoutMin: number | null,
             requiredDays: number[],
-            workoutTypes: WorkoutType[] | null
+            workoutTypes: WorkoutType[] | null,
+            name: string
         ) => {
-            const updated = await updateGoal(
-                api,
-                goal.integration,
-                goal.metric,
-                goal.period,
-                {
-                    target,
-                    color,
-                    // 0 removes a minimum; other goals don't have one to change.
-                    ...(takesMinWorkout(goal.integration, goal.metric)
-                        ? { minWorkoutMin: minWorkoutMin ?? 0 }
-                        : {}),
-                    // Empty counts every type again.
-                    ...(takesWorkoutTypes(goal.integration, goal.metric)
-                        ? { workoutTypes: workoutTypes ?? [] }
-                        : {}),
-                    ...(goal.period === "DAILY" ? { requiredDays } : {})
-                }
-            )
+            const updated = await updateGoal(api, goal.id, {
+                target,
+                color,
+                // Empty goes back to showing it by its target and metric.
+                name,
+                // 0 removes a minimum; other goals don't have one to change.
+                ...(takesMinWorkout(goal.integration, goal.metric)
+                    ? { minWorkoutMin: minWorkoutMin ?? 0 }
+                    : {}),
+                // Empty counts every type again.
+                ...(takesWorkoutTypes(goal.integration, goal.metric)
+                    ? { workoutTypes: workoutTypes ?? [] }
+                    : {}),
+                ...(goal.period === "DAILY" ? { requiredDays } : {})
+            })
             setData((prev) => ({
                 ...prev,
                 goals: prev.goals.map((g) =>
@@ -174,7 +171,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
     const removeGoal = useCallback(
         async (goal: Goal) => {
-            await deleteGoal(api, goal.integration, goal.metric, goal.period)
+            await deleteGoal(api, goal.id)
             setData((prev) => ({
                 ...prev,
                 goals: prev.goals.filter((g) => goalKey(g) !== goalKey(goal))
@@ -230,7 +227,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                         color,
                         minWorkoutMin,
                         requiredDays,
-                        workoutTypes
+                        workoutTypes,
+                        name
                     ) =>
                         saveGoal(
                             editing,
@@ -238,7 +236,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                             color,
                             minWorkoutMin,
                             requiredDays,
-                            workoutTypes
+                            workoutTypes,
+                            name
                         )
                     }
                     onDelete={() => removeGoal(editing)}

@@ -3,7 +3,9 @@ package com.accountable.features
 import features.goals.GoalPeriod
 import features.goals.GoalRevisions
 import features.goals.Goals
+import features.goals.createGoal
 import features.goals.dayMask
+import features.goals.goalsFor
 import features.goals.daysIn
 import features.goals.deleteGoal
 import features.goals.definitionAt
@@ -14,10 +16,12 @@ import features.goals.updateGoal
 import features.goals.upsertGoal
 import features.habits.HabitColor
 import integrations.WorkoutType
+import api.Error
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -211,5 +215,67 @@ class GoalTest {
         // Replacing an older goal through create counts as an edit.
         upsertGoal(user, "github", "commits", GoalPeriod.WEEKLY, 8)
         assertEquals(5, goalRevisionsFor(user).single().target)
+    }
+
+    @Test
+    fun `a user can have several goals on one metric`() = runBlocking {
+        val user = newUser()
+        val lifting =
+            createGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4, 30, workoutTypes = setOf(WorkoutType.WEIGHTLIFTING))
+        val cardio =
+            createGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 2, 30, workoutTypes = setOf(WorkoutType.RUN, WorkoutType.WALK))
+        assertEquals(setOf(lifting.id, cardio.id), goalsFor(user).map { it.id }.toSet())
+
+        // Each is changed and removed on its own.
+        assertTrue(updateGoal(user, cardio.id, 3, HabitColor.PLUM))
+        assertEquals(4, goalFor(user, lifting.id)!!.target)
+        assertNull(goalFor(user, lifting.id)!!.color)
+        assertEquals(3, goalFor(user, cardio.id)!!.target)
+
+        // An older app names a goal by its metric, which no longer says which one it means.
+        assertEquals(409, assertFailsWith<Error> { goalFor(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY) }.statusCode)
+        assertEquals(
+            409,
+            assertFailsWith<Error> { upsertGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 5) }.statusCode,
+        )
+
+        assertTrue(deleteGoal(user, lifting.id))
+        assertEquals(listOf(cardio.id), goalsFor(user).map { it.id })
+        // With one left, the old way finds it again.
+        assertEquals(cardio.id, goalFor(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY)!!.id)
+    }
+
+    @Test
+    fun `a goal can't be changed or removed by its ID from another account`() = runBlocking {
+        val owner = newUser()
+        val goal = createGoal(owner, "github", "commits", GoalPeriod.DAILY, 1)
+        val other = newUser()
+        assertFalse(updateGoal(other, goal.id, 2, null))
+        assertFalse(deleteGoal(other, goal.id))
+        assertNull(goalFor(other, goal.id))
+        assertEquals(1, goalFor(owner, goal.id)!!.target)
+    }
+
+    @Test
+    fun `a goal can be named, renamed and unnamed`() = runBlocking {
+        val user = newUser()
+        val goal = createGoal(user, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4, name = "  Lifting  ")
+        assertEquals("Lifting", goal.name)
+
+        // Renaming leaves everything else, and isn't an edit earlier weeks need to remember.
+        assertTrue(updateGoal(user, goal.id, null, null, name = "Gym"))
+        val renamed = goalFor(user, goal.id)!!
+        assertEquals("Gym", renamed.name)
+        assertEquals(4, renamed.target)
+        assertTrue(goalRevisionsFor(user).isEmpty())
+
+        // Blank goes back to no name; left out, it's kept.
+        updateGoal(user, goal.id, 5, null)
+        assertEquals("Gym", goalFor(user, goal.id)!!.name)
+        updateGoal(user, goal.id, null, null, name = " ")
+        assertNull(goalFor(user, goal.id)!!.name)
+
+        val tooLong = assertFailsWith<Error> { updateGoal(user, goal.id, null, null, name = "x".repeat(41)) }
+        assertEquals(400, tooLong.statusCode)
     }
 }

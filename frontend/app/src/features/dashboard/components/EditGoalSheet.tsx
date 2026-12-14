@@ -1,16 +1,16 @@
-// Edit sheet for a goal: its target, workout types (workouts and calories
-// goals), minimum workout length (workouts goals), required days (daily goals)
-// and accent color, plus the delete button
-// (here rather than on the card so it can't be hit by accident). Source, metric
-// and cadence are the goal's identity on the backend, so changing those means
-// deleting the goal and creating a new one. A competition's shared goal uses it
-// too, without the color (members are drawn in their own colors there) or
-// required days.
+// Edit sheet for a goal: its name, target, workout types (workouts and
+// calories goals), minimum workout length (workouts goals), required days
+// (daily goals) and accent color, plus the delete button (here rather than on
+// the card so it can't be hit by accident). Source, metric and cadence can't
+// change, so changing those means deleting the goal and creating a new one. A
+// competition's shared goal uses it too, without the color (members are drawn
+// in their own colors there) or required days.
 
 import { useState } from "react"
 import { Text, View } from "react-native"
 import {
     ApiError,
+    GOAL_NAME_MAX,
     type Goal,
     type GoalColor,
     requiredDaysOf,
@@ -23,6 +23,7 @@ import { ColorPicker } from "../../habits/components/ColorPicker"
 import {
     formatAmount,
     goalColor,
+    goalDescription,
     goalTitle,
     unitLabel,
     unitScale
@@ -45,7 +46,12 @@ export function EditGoalSheet({
     onDelete
 }: {
     goal: Pick<Goal, "integration" | "metric" | "period" | "target" | "color"> &
-        Partial<Pick<Goal, "minWorkoutMin" | "requiredDays" | "workoutTypes">>
+        Partial<
+            Pick<
+                Goal,
+                "minWorkoutMin" | "requiredDays" | "workoutTypes" | "name"
+            >
+        >
     /** A competition's shared goal: no color, and deleting removes it for everyone. */
     shared?: boolean
     onClose: () => void
@@ -54,19 +60,22 @@ export function EditGoalSheet({
      * is null when every workout counts, or for a goal that doesn't take one.
      * [requiredDays] is only meaningful for a personal daily goal.
      * [workoutTypes] is null when every type counts, or for a goal that
-     * doesn't take them.
+     * doesn't take them. [name] is trimmed, and empty to show the goal by its
+     * target and metric.
      */
     onSave: (
         target: number,
         color: GoalColor,
         minWorkoutMin: number | null,
         requiredDays: number[],
-        workoutTypes: WorkoutType[] | null
+        workoutTypes: WorkoutType[] | null,
+        name: string
     ) => Promise<void>
     onDelete: () => Promise<void>
 }) {
     // Targets are typed in display units (hours of sleep) but stored as counted.
     const scale = unitScale(goal.integration, goal.metric)
+    const [name, setName] = useState(goal.name ?? "")
     const [target, setTarget] = useState(
         formatAmount(goal.integration, goal.metric, goal.target)
     )
@@ -103,7 +112,8 @@ export function EditGoalSheet({
                 color,
                 showMinWorkout ? minWorkout : null,
                 requiredDays,
-                showWorkoutTypes ? workoutTypes : null
+                showWorkoutTypes ? workoutTypes : null,
+                name.trim()
             )
             onClose()
         } catch (err) {
@@ -174,6 +184,19 @@ export function EditGoalSheet({
                 />
             }
         >
+            {/* Optional: without one, the goal goes by what it takes
+                (the placeholder), which keeps up with edits. */}
+            <SheetField label="Name">
+                <Input
+                    value={name}
+                    onChangeText={setName}
+                    placeholder={goalDescription(goal)}
+                    maxLength={GOAL_NAME_MAX}
+                    returnKeyType="done"
+                    onSubmitEditing={submit}
+                />
+            </SheetField>
+
             <SheetField label="Target">
                 <View className="flex-row items-center gap-3">
                     <Input

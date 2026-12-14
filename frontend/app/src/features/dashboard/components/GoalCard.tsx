@@ -121,14 +121,7 @@ export function GoalCard({
     useEffect(() => {
         if (offset === 0) return // current week comes from the payload — skip the request
         let cancelled = false
-        getGoalWeek(
-            api,
-            goal.integration,
-            goal.metric,
-            goal.period,
-            offset,
-            goal.competition?.id
-        )
+        getGoalWeek(api, goal.id, offset)
             .then((w) => {
                 if (!cancelled) setFetchedWeek(w)
             })
@@ -138,14 +131,7 @@ export function GoalCard({
         return () => {
             cancelled = true
         }
-    }, [
-        api,
-        goal.integration,
-        goal.metric,
-        goal.period,
-        goal.competition?.id,
-        offset
-    ])
+    }, [api, goal.id, offset])
 
     const week = offset === 0 ? seedWeek : fetchedWeek
 

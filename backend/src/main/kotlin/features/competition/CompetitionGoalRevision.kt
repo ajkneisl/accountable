@@ -16,7 +16,6 @@ import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.Transaction
-import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.selectAll
@@ -28,8 +27,11 @@ import org.jetbrains.exposed.sql.selectAll
  * judged by the revision, and the week the edit falls in, by what came after it.
  */
 object CompetitionGoalRevisions : Table("competition_goal_revisions") {
+    /** The [CompetitionGoals.id] this is an earlier version of. */
+    val goalID = uuid("goal_id")
+
     val competitionID =
-        uuid("competition_id").references(Competitions.id, onDelete = ReferenceOption.CASCADE)
+        uuid("competition_id").references(Competitions.id, onDelete = ReferenceOption.CASCADE).index()
 
     val integration = varchar("integration", 32)
     val metric = varchar("metric", 32)
@@ -44,12 +46,13 @@ object CompetitionGoalRevisions : Table("competition_goal_revisions") {
     /** A JSON array of [WorkoutType] names, or null for all. */
     val workoutTypes = text("workout_types").nullable()
 
-    override val primaryKey = PrimaryKey(competitionID, integration, metric, period, editedAt)
+    override val primaryKey = PrimaryKey(goalID, editedAt)
 }
 
 /** A [CompetitionGoal] as it stood until it was edited at [editedAt]; see [CompetitionGoalRevisions]. */
 @MappedTable(CompetitionGoalRevisions::class)
 data class CompetitionGoalRevision(
+    val goalID: UUID,
     val competitionID: UUID,
     override val integration: String,
     override val metric: String,
@@ -60,12 +63,8 @@ data class CompetitionGoalRevision(
     override val workoutTypes: Set<WorkoutType>? = null,
 ) : GoalDefinition
 
-/** Whether [this] revision is of [goal]: same competition, integration, metric and period. */
-fun CompetitionGoalRevision.isOf(goal: CompetitionGoal): Boolean =
-    competitionID == goal.competitionID &&
-        integration == goal.integration &&
-        metric == goal.metric &&
-        period == goal.period
+/** Whether [this] revision is of [goal]. */
+fun CompetitionGoalRevision.isOf(goal: CompetitionGoal): Boolean = goalID == goal.id
 
 /**
  * Before [current] is changed to [next] at [now], keep it as it stood. Nothing is kept when [next]
@@ -80,6 +79,7 @@ internal fun Transaction.keepCompetitionRevision(current: CompetitionGoal, next:
         return
     }
     CompetitionGoalRevisions.insertIgnore {
+        it[CompetitionGoalRevisions.goalID] = current.id
         it[CompetitionGoalRevisions.competitionID] = current.competitionID
         it[CompetitionGoalRevisions.integration] = current.integration
         it[CompetitionGoalRevisions.metric] = current.metric
@@ -100,21 +100,9 @@ suspend fun competitionGoalRevisions(competitionID: UUID): List<CompetitionGoalR
             .map { it.toEntity<CompetitionGoalRevision>() }
     }
 
-/** Drop every revision of one competition goal. Must run inside a transaction. */
-internal fun Transaction.dropCompetitionRevisions(
-    competitionID: UUID,
-    integration: String,
-    metric: String,
-    period: GoalPeriod,
-) {
-    CompetitionGoalRevisions.deleteWhere {
-        it.run {
-            (CompetitionGoalRevisions.competitionID eq competitionID) and
-                (CompetitionGoalRevisions.integration eq integration) and
-                (CompetitionGoalRevisions.metric eq metric) and
-                (CompetitionGoalRevisions.period eq period)
-        }
-    }
+/** Drop every revision of competition goal [goalID]. Must run inside a transaction. */
+internal fun Transaction.dropCompetitionRevisions(goalID: UUID) {
+    CompetitionGoalRevisions.deleteWhere { it.run { CompetitionGoalRevisions.goalID eq goalID } }
 }
 
 /**

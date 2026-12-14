@@ -12,13 +12,13 @@
 import { type ReactNode, useEffect, useState } from "react"
 import { LayoutAnimation, Pressable, Text, View } from "react-native"
 import {
-    addCompetitionGoal,
     type CompetitionDetail,
     type CompetitionGoalBoard,
     type CompetitionMemberWeek,
     type CompetitionWeek,
     getCompetitionWeek,
     removeCompetitionGoal,
+    updateCompetitionGoal,
     useApi,
     type WorkoutType
 } from "@shared/index"
@@ -38,6 +38,10 @@ import {
     SourceTile
 } from "../../../ui/primitives"
 import { EditGoalSheet } from "../../dashboard/components/EditGoalSheet"
+import {
+    takesMinWorkout,
+    takesWorkoutTypes
+} from "../../dashboard/components/workoutFilters"
 import {
     formatAmount,
     formatWeekRange,
@@ -60,16 +64,24 @@ import {
 import { openProfile } from "../../profile/open"
 import { MemberRow } from "./MemberRow"
 
+/** A shared goal's identity: its own ID, since several can share a metric. */
 function boardKey(b: {
+    id?: string
     integration: string
     metric: string
     period: string
 }): string {
-    return `${b.integration}:${b.metric}:${b.period}`
+    // Without an ID, a server from before goals had them.
+    return b.id ?? `${b.integration}:${b.metric}:${b.period}`
 }
 
-/** "5 commits / week" style label for a shared goal. */
+/** What a shared goal is called: its name, or else its {@link goalRules}. */
 function goalLabel(board: CompetitionGoalBoard): string {
+    return board.name?.trim() || goalRules(board)
+}
+
+/** "5 commits / week" style label for a shared goal: what it takes to hit it. */
+function goalRules(board: CompetitionGoalBoard): string {
     const unit = unitLabel(board.integration, board.metric)
     const cadence = board.period === "DAILY" ? "day" : "week"
     const target = formatAmount(board.integration, board.metric, board.target)
@@ -484,7 +496,7 @@ function GoalProgress({
                 onPress={onToggle}
                 accessibilityRole="button"
                 accessibilityState={{ expanded }}
-                accessibilityLabel={`${goalLabel(board)}, ${visual.sourceLabel}. ${summary}`}
+                accessibilityLabel={`${goalLabel(board)}, ${board.name?.trim() ? `${goalRules(board)}, ` : ""}${visual.sourceLabel}. ${summary}`}
                 className="flex-row items-center gap-3 px-5 py-4 active:opacity-70"
             >
                 <SourceTile
@@ -499,6 +511,16 @@ function GoalProgress({
                     >
                         {goalLabel(board)}
                     </Text>
+                    {/* A named goal still says what it takes, for members
+                        who didn't set it. */}
+                    {board.name?.trim() ? (
+                        <Text
+                            numberOfLines={1}
+                            className="text-[12px] text-ink-3"
+                        >
+                            {goalRules(board)}
+                        </Text>
+                    ) : null}
                     <Text numberOfLines={1} className="text-[13px] text-ink-3">
                         {summary}
                     </Text>
@@ -942,32 +964,32 @@ export function GoalsPage({
     const day = picked?.offset === offset ? picked.day : null
     const [editing, setEditing] = useState<CompetitionGoalBoard | null>(null)
 
-    // Adding a goal that already exists replaces it, minimum and types included.
+    // Changes only this goal, even with others on its metric, from this week on.
     async function save(
         board: CompetitionGoalBoard,
         target: number,
         minWorkoutMin: number | null,
-        workoutTypes: WorkoutType[] | null
+        workoutTypes: WorkoutType[] | null,
+        name: string
     ) {
-        await addCompetitionGoal(api, competition.id, {
-            integration: board.integration,
-            metric: board.metric,
-            period: board.period,
+        await updateCompetitionGoal(api, competition.id, board.id, {
             target,
-            ...(minWorkoutMin ? { minWorkoutMin } : {}),
-            ...(workoutTypes ? { workoutTypes } : {})
+            // Empty goes back to showing it by its target and metric.
+            name,
+            // 0 removes a minimum; other goals don't have one to change.
+            ...(takesMinWorkout(board.integration, board.metric)
+                ? { minWorkoutMin: minWorkoutMin ?? 0 }
+                : {}),
+            // Empty counts every type again.
+            ...(takesWorkoutTypes(board.integration, board.metric)
+                ? { workoutTypes: workoutTypes ?? [] }
+                : {})
         })
         onChanged()
     }
 
     async function remove(board: CompetitionGoalBoard) {
-        await removeCompetitionGoal(
-            api,
-            competition.id,
-            board.integration,
-            board.metric,
-            board.period
-        )
+        await removeCompetitionGoal(api, competition.id, board.id)
         onChanged()
     }
 
@@ -1067,8 +1089,11 @@ export function GoalsPage({
                         _color,
                         minWorkoutMin,
                         _days,
-                        workoutTypes
-                    ) => save(editing, target, minWorkoutMin, workoutTypes)}
+                        workoutTypes,
+                        name
+                    ) =>
+                        save(editing, target, minWorkoutMin, workoutTypes, name)
+                    }
                     onDelete={() => remove(editing)}
                 />
             )}

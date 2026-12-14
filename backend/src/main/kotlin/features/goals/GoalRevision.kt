@@ -9,7 +9,6 @@ import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.Transaction
-import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.selectAll
@@ -21,7 +20,10 @@ import user.Users
  * one. Weeks already over keep the target, days and workout filters they were judged by.
  */
 object GoalRevisions : Table("goal_revisions") {
-    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+    /** The [Goals.id] this is an earlier version of. */
+    val goalID = uuid("goal_id")
+
+    val userID = uuid("user_id").references(Users.id, onDelete = ReferenceOption.CASCADE).index()
     val integration = varchar("integration", 32)
     val metric = varchar("metric", 32)
     val period = enumerationByName("period", 16, GoalPeriod::class)
@@ -39,16 +41,18 @@ object GoalRevisions : Table("goal_revisions") {
     /** A JSON array of [WorkoutType] names, or null for all. */
     val workoutTypes = text("workout_types").nullable()
 
-    override val primaryKey = PrimaryKey(userID, integration, metric, period, validUntil)
+    override val primaryKey = PrimaryKey(goalID, validUntil)
 }
 
 /**
  * A [Goal] as it stood for the weeks before [validUntil]; see [GoalRevisions].
  *
+ * @param goalID The [Goal.id] this is an earlier version of.
  * @param validUntil Monday 00:00 (ms epoch) of the week this revision stopped applying, exclusive.
  */
 @MappedTable(GoalRevisions::class)
 data class GoalRevision(
+    val goalID: UUID,
     val userID: UUID,
     override val integration: String,
     override val metric: String,
@@ -60,12 +64,8 @@ data class GoalRevision(
     override val workoutTypes: Set<WorkoutType>? = null,
 ) : GoalDefinition
 
-/** Whether [this] revision is of [goal]: same owner, integration, metric and period. */
-fun GoalRevision.isOf(goal: Goal): Boolean =
-    userID == goal.userID &&
-        integration == goal.integration &&
-        metric == goal.metric &&
-        period == goal.period
+/** Whether [this] revision is of [goal]. */
+fun GoalRevision.isOf(goal: Goal): Boolean = goalID == goal.id
 
 /** Whether [a] and [b] judge progress the same way: everything but color and creation time. */
 private fun sameRules(a: GoalDefinition, b: GoalDefinition): Boolean =
@@ -84,6 +84,7 @@ private fun sameRules(a: GoalDefinition, b: GoalDefinition): Boolean =
 internal fun Transaction.keepRevision(current: Goal, next: GoalDefinition, weekStart: Long) {
     if (current.createdAt >= weekStart || sameRules(current, next)) return
     GoalRevisions.insertIgnore {
+        it[GoalRevisions.goalID] = current.id
         it[GoalRevisions.userID] = current.userID
         it[GoalRevisions.integration] = current.integration
         it[GoalRevisions.metric] = current.metric
@@ -104,21 +105,9 @@ suspend fun goalRevisionsFor(userID: UUID): List<GoalRevision> = suspendTransact
         .map { it.toEntity<GoalRevision>() }
 }
 
-/** Drop every revision of one goal. Must run inside a transaction. */
-internal fun Transaction.dropRevisions(
-    userID: UUID,
-    integration: String,
-    metric: String,
-    period: GoalPeriod,
-) {
-    GoalRevisions.deleteWhere {
-        it.run {
-            (GoalRevisions.userID eq userID) and
-                (GoalRevisions.integration eq integration) and
-                (GoalRevisions.metric eq metric) and
-                (GoalRevisions.period eq period)
-        }
-    }
+/** Drop every revision of goal [goalID]. Must run inside a transaction. */
+internal fun Transaction.dropRevisions(goalID: UUID) {
+    GoalRevisions.deleteWhere { it.run { GoalRevisions.goalID eq goalID } }
 }
 
 /**

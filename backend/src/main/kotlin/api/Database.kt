@@ -156,8 +156,84 @@ fun initDb() {
         // Android: FCM tokens are longer than APNs', and each device names its push service.
         exec("ALTER TABLE push_devices ALTER COLUMN token TYPE VARCHAR(512)")
         exec("ALTER TABLE push_devices ADD COLUMN IF NOT EXISTS platform VARCHAR(16) NOT NULL DEFAULT 'IOS'")
+        migrateGoalIDs()
+        exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS name VARCHAR(40)")
+        exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS name VARCHAR(40)")
     }
 }
+
+/**
+ * Goals were keyed by owner, integration, metric and period, which allowed one goal per metric.
+ * Give each its own ID, and point their earlier versions at it. Idempotent; Postgres only.
+ */
+internal fun Transaction.migrateGoalIDs() {
+    giveGoalsIDs("goals", "user_id")
+    giveGoalsIDs("competition_goals", "competition_id")
+    pointRevisionsAtGoals("goal_revisions", "goals", "user_id", "valid_until")
+    pointRevisionsAtGoals("competition_goal_revisions", "competition_goals", "competition_id", "edited_at")
+}
+
+/**
+ * Give each row of the goal table [table] its own `id`, and make that its primary key in place of
+ * the owner ([ownerColumn]), integration, metric and period. Idempotent.
+ */
+private fun Transaction.giveGoalsIDs(table: String, ownerColumn: String) {
+    exec("ALTER TABLE $table ADD COLUMN IF NOT EXISTS id UUID")
+    // Not gen_random_uuid(), which needs Postgres 13.
+    exec("UPDATE $table SET id = md5(random()::text || clock_timestamp()::text)::uuid WHERE id IS NULL")
+    exec("ALTER TABLE $table ALTER COLUMN id SET NOT NULL")
+    exec(primaryKeyOn(table, "id", "id"))
+    exec("CREATE INDEX IF NOT EXISTS ${table}_$ownerColumn ON $table ($ownerColumn)")
+}
+
+/**
+ * Point each row of the revision table [revisions] at the goal in [goals] it's an earlier version
+ * of, by the owner ([ownerColumn]), integration, metric and period that named it before goals had
+ * IDs; then key it by that goal and [timeColumn]. A revision whose goal is gone is dropped.
+ * Idempotent: rows that already point at a goal are left alone.
+ */
+private fun Transaction.pointRevisionsAtGoals(
+    revisions: String,
+    goals: String,
+    ownerColumn: String,
+    timeColumn: String,
+) {
+    exec("ALTER TABLE $revisions ADD COLUMN IF NOT EXISTS goal_id UUID")
+    exec(
+        "UPDATE $revisions r SET goal_id = g.id FROM $goals g " +
+            "WHERE r.goal_id IS NULL AND g.$ownerColumn = r.$ownerColumn AND g.integration = r.integration " +
+            "AND g.metric = r.metric AND g.period = r.period"
+    )
+    exec("DELETE FROM $revisions WHERE goal_id IS NULL")
+    exec("ALTER TABLE $revisions ALTER COLUMN goal_id SET NOT NULL")
+    exec(primaryKeyOn(revisions, "goal_id", "goal_id, $timeColumn"))
+    exec("CREATE INDEX IF NOT EXISTS ${revisions}_$ownerColumn ON $revisions ($ownerColumn)")
+}
+
+/**
+ * SQL that makes [columns] [table]'s primary key, unless its primary key already includes
+ * [marker], a column only the new key has.
+ */
+private fun primaryKeyOn(table: String, marker: String, columns: String): String =
+    """
+    DO $$
+    DECLARE pk text;
+    BEGIN
+        SELECT conname INTO pk FROM pg_constraint WHERE conrelid = '$table'::regclass AND contype = 'p';
+        IF pk IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM pg_constraint c
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+            WHERE c.conrelid = '$table'::regclass AND c.contype = 'p' AND a.attname = '$marker'
+        ) THEN
+            EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', '$table', pk);
+            pk := NULL;
+        END IF;
+        IF pk IS NULL THEN
+            ALTER TABLE $table ADD PRIMARY KEY ($columns);
+        END IF;
+    END $$
+    """
+        .trimIndent()
 
 /** Run an Exposed [transaction] from a coroutine without blocking the calling dispatcher. */
 suspend fun <T> suspendTransaction(block: Transaction.() -> T): T =

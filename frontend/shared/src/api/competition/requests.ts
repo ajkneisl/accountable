@@ -30,6 +30,10 @@ export interface CompetitionMember {
 }
 
 export interface CompetitionGoal {
+    /** The goal's own identity: several can share an integration, metric and period. */
+    id: string
+    /** What the owner calls it; absent or null shows it by its target and metric. */
+    name?: string | null
     integration: string
     metric: string
     period: GoalPeriod
@@ -74,8 +78,12 @@ export interface CompetitionMemberWeek {
     connected?: boolean
 }
 
-/** A competition goal with every member's week of progress against it. */
+/** A competition goal, as it stood that week, with every member's week of progress against it. */
 export interface CompetitionGoalBoard {
+    /** The goal's own identity: several can share an integration, metric and period. */
+    id: string
+    /** What the owner calls it; absent or null shows it by its target and metric. */
+    name?: string | null
     integration: string
     metric: string
     period: GoalPeriod
@@ -128,6 +136,19 @@ export interface CreateCompetitionGoalRequest {
     minWorkoutMin?: number
     /** Only for an `apple_fitness` workouts or calories goal: the workout types that count. Omit for every type. */
     workoutTypes?: WorkoutType[]
+    /** What to call it, up to 40 characters. Omit to show it by its target and metric. */
+    name?: string
+}
+
+/** Fields to change on a competition goal; omitted ones are left as they are. */
+export interface UpdateCompetitionGoalRequest {
+    target?: number
+    /** Shortest workout, in minutes, that counts toward a workouts goal; 0 removes the minimum. */
+    minWorkoutMin?: number
+    /** Workout types that count toward a workouts or calories goal; empty counts every type again. */
+    workoutTypes?: WorkoutType[]
+    /** New name, up to 40 characters; empty goes back to its target and metric. */
+    name?: string
 }
 
 /** GET /api/competitions — list competitions the caller is a member of. */
@@ -210,29 +231,54 @@ export function leaveCompetition(config: ApiConfig, id: string): Promise<void> {
     })
 }
 
-/** POST /api/competitions/{id}/goals — owner adds or updates a shared goal. */
+/**
+ * POST /api/competitions/{id}/goals — owner adds a shared goal. Goals on the
+ * same metric are left alone: there can be several.
+ */
 export function addCompetitionGoal(
     config: ApiConfig,
     id: string,
     body: CreateCompetitionGoalRequest
 ): Promise<CompetitionGoal> {
-    return request(config, "POST", `/competitions/${id}/goals`, body, {
-        auth: true
-    })
+    // Without it the server replaces a goal on the same metric, as older apps expect.
+    return request(
+        config,
+        "POST",
+        `/competitions/${id}/goals`,
+        { ...body, replace: false },
+        { auth: true }
+    )
 }
 
-/** DELETE /api/competitions/{id}/goals/{integration}/{metric}/{period} — owner removes a goal. */
+/**
+ * PATCH /api/competitions/{id}/goals/{goalID} — owner changes a shared goal's
+ * target or workout filters, from this week on.
+ */
+export function updateCompetitionGoal(
+    config: ApiConfig,
+    id: string,
+    goalID: string,
+    body: UpdateCompetitionGoalRequest
+): Promise<CompetitionGoal> {
+    return request(
+        config,
+        "PATCH",
+        `/competitions/${id}/goals/${encodeURIComponent(goalID)}`,
+        body,
+        { auth: true }
+    )
+}
+
+/** DELETE /api/competitions/{id}/goals/{goalID} — owner removes a shared goal. */
 export function removeCompetitionGoal(
     config: ApiConfig,
     id: string,
-    integration: string,
-    metric: string,
-    period: GoalPeriod
+    goalID: string
 ): Promise<void> {
     return request(
         config,
         "DELETE",
-        `/competitions/${id}/goals/${encodeURIComponent(integration)}/${encodeURIComponent(metric)}/${period}`,
+        `/competitions/${id}/goals/${encodeURIComponent(goalID)}`,
         undefined,
         { auth: true, expectJson: false }
     )

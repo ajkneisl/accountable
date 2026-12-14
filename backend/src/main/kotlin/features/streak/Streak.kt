@@ -145,23 +145,25 @@ private fun List<GoalDefinition>.activeOn(
  * they're in. [since] is when it started to apply to them: when it was made, or for a competition
  * goal, when they joined if that's later. [competition] names the competition it's from. [until]
  * is when it stopped applying, for an earlier version of an edited goal (see [withRevisions]).
+ * [name] is what the goal is called, if it's been named.
  */
 data class StreakGoal(
     val goal: GoalDefinition,
     val since: Long,
     val competition: String? = null,
     val until: Long? = null,
+    val name: String? = null,
 )
 
 /** Every goal [userID]'s own streak counts: their personal goals and their competitions'. */
 suspend fun streakGoalsFor(userID: UUID): List<StreakGoal> =
-    goalsFor(userID).map { StreakGoal(it, it.createdAt) } +
+    goalsFor(userID).map { StreakGoal(it, it.createdAt, name = it.name) } +
         competitionsFor(userID).flatMap { competition ->
             val joined =
                 membersOf(competition.id).find { it.userID == userID }?.joinedAt
                     ?: competition.createdAt
             goalsForCompetition(competition.id).map {
-                StreakGoal(it, maxOf(it.createdAt, joined), competition.name)
+                StreakGoal(it, maxOf(it.createdAt, joined), competition.name, name = it.name)
             }
         }
 
@@ -195,7 +197,7 @@ private suspend fun withRevisions(userID: UUID, goals: List<StreakGoal>): List<S
                     goal.competitionSpans(competitionRevisions.getValue(goal.competitionID), streakGoal.since, zone)
                 else -> return@flatMap listOf(streakGoal)
             }
-        spans.map { StreakGoal(it.definition, it.from, streakGoal.competition, it.until) }
+        spans.map { StreakGoal(it.definition, it.from, streakGoal.competition, it.until, streakGoal.name) }
     }
 }
 
@@ -261,6 +263,8 @@ data class StreakDayGoal(
     val met: Boolean,
     /** The competition the goal is from; null for a personal goal. */
     val competition: String? = null,
+    /** What the goal is called; null shows it by its metric. */
+    val name: String? = null,
 )
 
 /**
@@ -287,6 +291,7 @@ suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
     val streakGoals = withRevisions(userID, streakGoalsFor(userID))
     val goals = streakGoals.map { it.goal }
     val competitionOf = streakGoals.associate { it.goal to it.competition }
+    val nameOf = streakGoals.associate { it.goal to it.name }
     val zone = zoneOf(userID)
     if (goals.isEmpty()) {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -312,6 +317,7 @@ suspend fun streakDays(userID: UUID, days: Int, now: Long): List<StreakDay> {
             target,
             isMet(value, integration in connected),
             competitionOf[this],
+            nameOf[this],
         )
 
     return (days - 1 downTo 0).map { offset ->

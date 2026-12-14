@@ -5,6 +5,9 @@ import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
 import features.competition.createCompetition
+import features.competition.createCompetitionGoal
+import features.competition.deleteCompetitionGoal
+import features.competition.updateCompetitionGoal
 import features.competition.goalsForCompetition
 import features.competition.upsertCompetitionGoal
 import features.goals.GoalPeriod
@@ -15,11 +18,14 @@ import integrations.AppleFitnessWorkouts
 import integrations.WorkoutType
 import integrations.addWorkout
 import integrations.api.UserIntegrations
+import api.Error
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
@@ -104,5 +110,62 @@ class CompetitionGoalTest {
         goal = goalsForCompetition(competition).single()
         assertEquals(null, goal.minWorkoutMin)
         assertEquals(2L, weekValues(member, goal, weekStart, zone).sum())
+    }
+
+    @Test
+    fun `a competition can have several goals on one metric`(): Unit = runBlocking {
+        val member = newUser()
+        val competition = createCompetition(member, "Test").id
+        val now = System.currentTimeMillis()
+        addWorkout(member, WorkoutType.WEIGHTLIFTING, 45, 200, now)
+        addWorkout(member, WorkoutType.WEIGHTLIFTING, 20, 100, now)
+        addWorkout(member, WorkoutType.RUN, 35, 300, now)
+        addWorkout(member, WorkoutType.WALK, 40, 150, now)
+        val zone = ZoneOffset.UTC
+        val weekStart = weekWindow(now, zone, 0).first
+
+        val lifting =
+            createCompetitionGoal(
+                competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4, 30, setOf(WorkoutType.WEIGHTLIFTING),
+            )
+        val cardio =
+            createCompetitionGoal(
+                competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 2, 30, setOf(WorkoutType.RUN, WorkoutType.WALK),
+            )
+        assertEquals(2, goalsForCompetition(competition).size)
+        assertEquals(1L, weekValues(member, lifting, weekStart, zone).sum())
+        assertEquals(2L, weekValues(member, cardio, weekStart, zone).sum())
+
+        // Editing one leaves the other as it was.
+        updateCompetitionGoal(competition, cardio.id, 3)
+        assertEquals(
+            setOf(lifting.id to 4L, cardio.id to 3L),
+            goalsForCompetition(competition).map { it.id to it.target }.toSet(),
+        )
+
+        // An older app can't tell which one it means.
+        val ambiguous =
+            assertFailsWith<Error> {
+                upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 5)
+            }
+        assertEquals(409, ambiguous.statusCode)
+
+        assertTrue(deleteCompetitionGoal(competition, lifting.id))
+        assertEquals(listOf(cardio.id), goalsForCompetition(competition).map { it.id })
+    }
+
+    @Test
+    fun `a shared goal can be named and renamed`(): Unit = runBlocking {
+        val competition = createCompetition(newUser(), "Test").id
+        val goal = createCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 2, name = "Cardio")
+        assertEquals("Cardio", goalsForCompetition(competition).single().name)
+
+        assertEquals("Runs & walks", updateCompetitionGoal(competition, goal.id, null, name = "Runs & walks")!!.name)
+        // An older app replacing it keeps the name.
+        upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 3)
+        assertEquals("Runs & walks" to 3L, goalsForCompetition(competition).single().let { it.name to it.target })
+
+        updateCompetitionGoal(competition, goal.id, null, name = "")
+        assertEquals(null, goalsForCompetition(competition).single().name)
     }
 }

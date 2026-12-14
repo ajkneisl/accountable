@@ -106,7 +106,7 @@ function GoalResult({ goal }: { goal: StreakDayGoal }) {
         <View className="flex-row items-center gap-3">
             <View className="flex-1">
                 <Text numberOfLines={1} className="text-[14px] text-ink-2">
-                    {source} {unit}
+                    {goal.name?.trim() || `${source} ${unit}`}
                     {goal.period === "WEEKLY" && (
                         <Text className="text-ink-3"> · that week</Text>
                     )}
@@ -293,9 +293,10 @@ function StreakDetail({
                         <InfoIcon color={colors.ink3} size={16} />
                     </Pressable>
                 </View>
-                {goals.map((g) => (
+                {goals.map((g, i) => (
                     <GoalResult
-                        key={`${g.competition ?? ""}:${g.integration}:${g.metric}:${g.period}`}
+                        // Two goals can share a metric, so the place settles a tie.
+                        key={`${g.competition ?? ""}:${g.integration}:${g.metric}:${g.period}:${i}`}
                         goal={g}
                     />
                 ))}

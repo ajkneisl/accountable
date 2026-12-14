@@ -4,7 +4,9 @@ import api.Cache
 import api.Error
 import features.feed.deleteStatusPhotos
 import features.feed.statusPhotosIn
+import features.goals.GOAL_NAME_MAX
 import features.goals.GoalPeriod
+import features.goals.goalName
 import features.goals.connectedIntegrations
 import features.goals.validateMinWorkout
 import features.goals.validateWorkoutTypes
@@ -75,6 +77,32 @@ data class CreateCompetitionGoalRequest(
     val minWorkoutMin: Long? = null,
     /** The only workout types that count, for a workouts or calories goal; omit for every type. */
     val workoutTypes: List<WorkoutType>? = null,
+    /**
+     * Whether to replace the competition's goal already on this integration, metric and period, as
+     * adding a goal did before there could be several on a metric. Older apps edit a goal that way,
+     * so it's the default; send false to always add one.
+     */
+    val replace: Boolean = true,
+    /**
+     * What to call the goal, up to [GOAL_NAME_MAX] characters; omit, or leave blank, to show it by
+     * its target and metric. A replaced goal keeps its name.
+     */
+    val name: String? = null,
+)
+
+/**
+ * Request body for editing a competition goal; omitted fields are left as they are. Its integration,
+ * metric and period can't be edited — remove it and add another instead.
+ */
+@Serializable
+data class UpdateCompetitionGoalRequest(
+    val target: Long? = null,
+    /** Shortest workout (minutes) that counts, for a workouts goal; 0 removes the minimum. */
+    val minWorkoutMin: Long? = null,
+    /** The only workout types that count, for a workouts or calories goal; empty counts every type. */
+    val workoutTypes: List<WorkoutType>? = null,
+    /** New name, up to [GOAL_NAME_MAX] characters; blank goes back to its target and metric. */
+    val name: String? = null,
 )
 
 /** Summary of a competition for list views. Omits members/goals. */
@@ -105,9 +133,12 @@ data class CompetitionMemberView(
     val avatarVersion: Long? = null,
 )
 
-/** Competition goal payload. */
+/** Competition goal payload. [id] is the goal's own: several can share a metric and period. */
 @Serializable
 data class CompetitionGoalView(
+    val id: String,
+    /** What the owner calls it; null shows it by its target and metric. */
+    val name: String? = null,
     val integration: String,
     val metric: String,
     val period: GoalPeriod,
@@ -153,9 +184,15 @@ data class CompetitionMemberWeek(
     val connected: Boolean = true,
 )
 
-/** A competition goal with every member's week of progress against it. */
+/**
+ * A competition goal, as it stood that week, with every member's week of progress against it. [id]
+ * is the goal's own.
+ */
 @Serializable
 data class CompetitionGoalBoard(
+    val id: String,
+    /** What the owner calls it; null shows it by its target and metric. */
+    val name: String? = null,
     val integration: String,
     val metric: String,
     val period: GoalPeriod,
@@ -338,7 +375,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
             val now = System.currentTimeMillis()
             val (weekStart, weekEnd) = weekWindow(now, requesterZone, offset)
             val revisions = competitionGoalRevisions(competition.id)
-            val goals = goalsForCompetition(competition.id).map { it.definitionForWeek(revisions, weekEnd) }
+            val goals = goalsForCompetition(competition.id)
             val members = membersOf(competition.id)
             val usernames =
                 members.associateWith {
@@ -347,7 +384,8 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
             val connected = members.associateWith { connectedIntegrations(it.userID) }
 
             val boards =
-                goals.map { goal ->
+                goals.map { current ->
+                    val goal = current.definitionForWeek(revisions, weekEnd)
                     val memberWeeks =
                         members.map { member ->
                             val zone = zoneOf(member.userID)
@@ -364,6 +402,8 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                             )
                         }
                     CompetitionGoalBoard(
+                        id = current.id.toString(),
+                        name = current.name,
                         integration = goal.integration,
                         metric = goal.metric,
                         period = goal.period,
@@ -555,7 +595,10 @@ private val COMPETITION_LEAVE_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.NoContent)
 }
 
-/** POST /api/competitions/{id}/goals — owner adds or updates a goal. */
+/**
+ * POST /api/competitions/{id}/goals — owner adds a goal, or with
+ * [CreateCompetitionGoalRequest.replace], replaces the one on its metric.
+ */
 private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val competition = call.competitionForOwner(userID)
@@ -568,39 +611,87 @@ private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     if (req.target <= 0) Error.text("target must be positive")
     validateMinWorkout(req.integration, req.metric, req.minWorkoutMin)
     validateWorkoutTypes(req.integration, req.metric, req.workoutTypes)
+    val name = goalName(req.name)
 
+    val types = req.workoutTypes?.toSet()
     val goal =
-        upsertCompetitionGoal(
-            competitionID = competition.id,
-            integration = req.integration,
-            metric = req.metric,
-            period = req.period,
-            target = req.target,
-            minWorkoutMin = req.minWorkoutMin,
-            workoutTypes = req.workoutTypes?.toSet(),
-        )
-    // Members' own streaks count the competition's goals too.
-    membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
-    Cache.invalidateCompetition(competition.id)
+        if (req.replace) {
+            upsertCompetitionGoal(competition.id, req.integration, req.metric, req.period, req.target, req.minWorkoutMin, types)
+        } else {
+            createCompetitionGoal(
+                competition.id, req.integration, req.metric, req.period, req.target, req.minWorkoutMin, types, name,
+            )
+        }
+    goalsChanged(competition)
     call.respond(goal.toView())
 }
 
-/** DELETE /api/competitions/{id}/goals/{integration}/{metric}/{period} — owner removes a goal. */
+/**
+ * PATCH /api/competitions/{id}/goals/{goalID} — owner changes a goal's target, minimum workout
+ * length, workout types and/or name. The change applies from the current week on; weeks already over
+ * keep the goal as it was (see [CompetitionGoalRevisions]).
+ */
+private val COMPETITION_GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val competition = call.competitionForOwner(userID)
+    val current = call.namedGoal(competition)
+    val req = call.receive<UpdateCompetitionGoalRequest>()
+    if (req.target == null && req.minWorkoutMin == null && req.workoutTypes == null && req.name == null) {
+        Error.text("nothing to update")
+    }
+    if (req.target != null && req.target <= 0) Error.text("target must be positive")
+    goalName(req.name)
+    if (req.minWorkoutMin != 0L) validateMinWorkout(current.integration, current.metric, req.minWorkoutMin)
+    validateWorkoutTypes(current.integration, current.metric, req.workoutTypes, allowEmpty = true)
+
+    val goal =
+        updateCompetitionGoal(
+            competition.id,
+            current.id,
+            req.target,
+            req.minWorkoutMin,
+            req.workoutTypes?.toSet(),
+            name = req.name,
+        ) ?: Error.notFound("goal")
+    goalsChanged(competition)
+    call.respond(goal.toView())
+}
+
+/** After [competition]'s goals change: its members' own streaks count them too. */
+private suspend fun goalsChanged(competition: Competition) {
+    membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
+    Cache.invalidateCompetition(competition.id)
+}
+
+/**
+ * [competition]'s goal this call names: by `{goalID}`, or as older apps do, by
+ * `/{integration}/{metric}/{period}` (409 if several match).
+ */
+private suspend fun ApplicationCall.namedGoal(competition: Competition): CompetitionGoal {
+    parameters["goalID"]?.let { raw ->
+        val id = runCatching { UUID.fromString(raw) }.getOrNull() ?: Error.notFound("goal")
+        return competitionGoal(competition.id, id) ?: Error.notFound("goal")
+    }
+    val integration = parameters["integration"] ?: Error.text("missing integration")
+    val metric = parameters["metric"] ?: Error.text("missing metric")
+    val periodRaw = parameters["period"] ?: Error.text("missing period")
+    val period =
+        runCatching { GoalPeriod.valueOf(periodRaw.uppercase()) }.getOrNull()
+            ?: Error.text("period must be DAILY or WEEKLY")
+    return competitionGoal(competition.id, integration, metric, period) ?: Error.notFound("goal")
+}
+
+/**
+ * DELETE /api/competitions/{id}/goals/{goalID} — owner removes a goal. Older apps name it as
+ * `/{integration}/{metric}/{period}`.
+ */
 private val COMPETITION_GOAL_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val competition = call.competitionForOwner(userID)
 
-    val integration = call.parameters["integration"] ?: Error.text("missing integration")
-    val metric = call.parameters["metric"] ?: Error.text("missing metric")
-    val periodRaw = call.parameters["period"] ?: Error.text("missing period")
-    val period =
-        runCatching { GoalPeriod.valueOf(periodRaw.uppercase()) }.getOrNull()
-            ?: Error.text("period must be DAILY or WEEKLY")
-
-    val removed = deleteCompetitionGoal(competition.id, integration, metric, period)
+    val removed = deleteCompetitionGoal(competition.id, call.namedGoal(competition).id)
     if (!removed) Error.notFound("goal")
-    membersOf(competition.id).forEach { Cache.invalidateUser(it.userID) }
-    Cache.invalidateCompetition(competition.id)
+    goalsChanged(competition)
     call.respond(HttpStatusCode.NoContent)
 }
 
@@ -638,6 +729,8 @@ private fun Competition.toSummary() =
 
 private fun CompetitionGoal.toView() =
     CompetitionGoalView(
+        id = id.toString(),
+        name = name,
         integration = integration,
         metric = metric,
         period = period,
@@ -664,6 +757,9 @@ fun Route.competitionRoutes() {
             delete("/{id}/members/{userID}", COMPETITION_MEMBER_DELETE_ROUTE)
             post("/{id}/leave", COMPETITION_LEAVE_ROUTE)
             post("/{id}/goals", COMPETITION_GOAL_CREATE_ROUTE)
+            patch("/{id}/goals/{goalID}", COMPETITION_GOAL_UPDATE_ROUTE)
+            delete("/{id}/goals/{goalID}", COMPETITION_GOAL_DELETE_ROUTE)
+            // How older apps name a goal; 409 where several share the metric.
             delete("/{id}/goals/{integration}/{metric}/{period}", COMPETITION_GOAL_DELETE_ROUTE)
         }
     }
