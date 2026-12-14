@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -41,7 +42,8 @@ class CompetitionTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, Competitions, CompetitionMembers, CompetitionGoals)
+            SchemaUtils.create(Users, Competitions, CompetitionMembers, CompetitionGoals, CompetitionGoalRevisions)
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

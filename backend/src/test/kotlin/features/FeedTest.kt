@@ -5,6 +5,7 @@ import api.Error
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -166,6 +167,7 @@ class FeedTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 GitHubTable,
                 ChessComTable,
                 AppleStepsTable,
@@ -199,6 +201,7 @@ class FeedTest {
             AppleStepsTable.deleteAll()
             ChessComTable.deleteAll()
             GitHubTable.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

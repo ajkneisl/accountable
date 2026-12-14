@@ -1,5 +1,6 @@
 package api
 
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -87,6 +88,7 @@ fun initDb() {
             Competitions,
             CompetitionMembers,
             CompetitionGoals,
+            CompetitionGoalRevisions,
             AppleFitnessWorkouts,
             AppleHealthImports,
             PushDevices,

@@ -9,7 +9,10 @@ import features.goals.currentWindow
 import features.goals.goalsFor
 import features.goals.isMet
 import features.goals.isRequiredOn
+import features.competition.CompetitionGoal
+import features.competition.competitionGoalRevisions
 import features.competition.competitionsFor
+import features.competition.spans as competitionSpans
 import features.competition.goalsForCompetition
 import features.competition.membersOf
 import features.goals.connectedIntegrations
@@ -171,19 +174,28 @@ private fun endsOf(goals: List<StreakGoal>): Map<GoalDefinition, Long> =
     goals.mapNotNull { goal -> goal.until?.let { goal.goal to it } }.toMap()
 
 /**
- * [goals] with each of [userID]'s personal goals split at its edits, so a day is judged by the goal
- * as it stood that week (see [features.goals.GoalRevisions]): each earlier version applies from the
- * previous one's end until its own, and the goal as it stands now from its last edit on.
+ * [goals] with each split at its edits, so a day is judged by the goal as it stood that week (see
+ * [features.goals.GoalRevisions] and [features.competition.CompetitionGoalRevisions]): each earlier
+ * version applies from the previous one's end until its own, and the goal as it stands now from
+ * its last edit on.
  */
 private suspend fun withRevisions(userID: UUID, goals: List<StreakGoal>): List<StreakGoal> {
-    if (goals.none { it.goal is Goal }) return goals
-    val revisions = goalRevisionsFor(userID)
-    if (revisions.isEmpty()) return goals
+    val personal = if (goals.any { it.goal is Goal }) goalRevisionsFor(userID) else emptyList()
+    val competitionRevisions =
+        goals
+            .mapNotNull { (it.goal as? CompetitionGoal)?.competitionID }
+            .distinct()
+            .associateWith { competitionGoalRevisions(it) }
+    val zone = zoneOf(userID)
     return goals.flatMap { streakGoal ->
-        val goal = streakGoal.goal as? Goal ?: return@flatMap listOf(streakGoal)
-        goal.spans(revisions, streakGoal.since).map {
-            StreakGoal(it.definition, it.from, streakGoal.competition, it.until)
-        }
+        val spans =
+            when (val goal = streakGoal.goal) {
+                is Goal -> goal.spans(personal, streakGoal.since)
+                is CompetitionGoal ->
+                    goal.competitionSpans(competitionRevisions.getValue(goal.competitionID), streakGoal.since, zone)
+                else -> return@flatMap listOf(streakGoal)
+            }
+        spans.map { StreakGoal(it.definition, it.from, streakGoal.competition, it.until) }
     }
 }
 

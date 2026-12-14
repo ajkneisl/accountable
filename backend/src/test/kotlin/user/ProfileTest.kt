@@ -4,6 +4,7 @@ import auth.UserIdentities
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.CompetitionSummary
@@ -70,9 +71,11 @@ class ProfileTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 UserReports,
             )
             UserReports.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

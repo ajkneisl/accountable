@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -44,6 +45,7 @@ class CompetitionLeaderboardTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 UserIntegrations,
                 GitHubTable,
                 AppleStepsTable,
@@ -51,6 +53,7 @@ class CompetitionLeaderboardTest {
             AppleStepsTable.deleteAll()
             GitHubTable.deleteAll()
             UserIntegrations.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()
@@ -187,5 +190,32 @@ class CompetitionLeaderboardTest {
         val board = leaderboardFor(findCompetitionByID(id)!!, now)
 
         assertEquals(listOf(joiner to 1, owner to 0), board.entries.map { it.userID to it.weeksWon })
+    }
+
+    @Test
+    fun `scores each week by the goal as it stood then`(): Unit = runBlocking {
+        // Wednesday; the completed weeks start on Feb 16, Feb 23, Mar 2 and Mar 9.
+        val now = ms("2026-03-18") + 12 * 60 * 60 * 1000
+        val owner = newUser()
+        val joiner = newUser()
+        val id = createCompetition(owner, "Test").id
+        joinCompetition(joiner, id)
+        createdOn(id, owner, "2026-02-17")
+        joinedOn(id, joiner, "2026-02-17")
+        upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 5, now = ms("2026-02-17"))
+        // Lowered to 3 in the week of Mar 2, then raised to 10 this week.
+        upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 3, now = ms("2026-03-04"))
+        upsertCompetitionGoal(id, "github", "commits", GoalPeriod.WEEKLY, 10, now = ms("2026-03-17"))
+
+        for (monday in listOf("2026-02-17", "2026-02-24", "2026-03-03", "2026-03-10")) {
+            commits(owner, monday, 5)
+            commits(joiner, monday, 3)
+        }
+
+        val board = leaderboardFor(findCompetitionByID(id)!!, now)
+
+        // Held to 5 for the first two weeks (the owner alone) and 3 for the next two (both).
+        assertEquals(4, board.weeks)
+        assertEquals(listOf(owner to 4, joiner to 2), board.entries.map { it.userID to it.weeksWon })
     }
 }

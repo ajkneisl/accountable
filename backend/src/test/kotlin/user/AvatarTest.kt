@@ -50,6 +50,7 @@ import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import user.AVATAR_SIZE
 import user.AvatarResponse
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionPictureResponse
 import features.competition.CompetitionSummary
@@ -77,7 +78,8 @@ class AvatarTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens, UserIdentities, Competitions, CompetitionMembers, CompetitionGoals)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities, Competitions, CompetitionMembers, CompetitionGoals, CompetitionGoalRevisions)
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

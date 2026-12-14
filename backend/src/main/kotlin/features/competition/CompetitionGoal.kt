@@ -12,6 +12,7 @@ import java.util.UUID
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.selectAll
@@ -55,7 +56,8 @@ data class CompetitionGoal(
 
 /**
  * Insert or replace a competition goal. Idempotent on (competition, integration, metric, period); a
- * replaced goal takes the new [target], [minWorkoutMin] and [workoutTypes].
+ * replaced goal takes the new [target], [minWorkoutMin] and [workoutTypes] from the week of [now]
+ * on: weeks already over keep the goal as it was (see [CompetitionGoalRevisions]).
  */
 suspend fun upsertCompetitionGoal(
     competitionID: UUID,
@@ -65,7 +67,13 @@ suspend fun upsertCompetitionGoal(
     target: Long,
     minWorkoutMin: Long? = null,
     workoutTypes: Set<WorkoutType>? = null,
+    now: Long = System.currentTimeMillis(),
 ): CompetitionGoal = suspendTransaction {
+    val normalizedTypes = normalizeWorkoutTypes(workoutTypes)
+    findCompetitionGoal(competitionID, integration, metric, period)?.let { current ->
+        val next = current.copy(target = target, minWorkoutMin = minWorkoutMin, workoutTypes = normalizedTypes)
+        keepCompetitionRevision(current, next, now)
+    }
     // An existing goal keeps its createdAt, and so its place in the newest-first order.
     CompetitionGoals.upsert(onUpdateExclude = listOf(CompetitionGoals.createdAt)) {
         it[CompetitionGoals.competitionID] = competitionID
@@ -75,8 +83,18 @@ suspend fun upsertCompetitionGoal(
         it[CompetitionGoals.target] = target
         it[CompetitionGoals.createdAt] = System.currentTimeMillis()
         it[CompetitionGoals.minWorkoutMin] = minWorkoutMin
-        it[CompetitionGoals.workoutTypes] = encodeWorkoutTypes(normalizeWorkoutTypes(workoutTypes))
+        it[CompetitionGoals.workoutTypes] = encodeWorkoutTypes(normalizedTypes)
     }
+    findCompetitionGoal(competitionID, integration, metric, period)!!
+}
+
+/** One competition goal by its key, inside a transaction already open; null if there's none. */
+private fun Transaction.findCompetitionGoal(
+    competitionID: UUID,
+    integration: String,
+    metric: String,
+    period: GoalPeriod,
+): CompetitionGoal? =
     CompetitionGoals.selectAll()
         .where {
             (CompetitionGoals.competitionID eq competitionID) and
@@ -84,9 +102,9 @@ suspend fun upsertCompetitionGoal(
                 (CompetitionGoals.metric eq metric) and
                 (CompetitionGoals.period eq period)
         }
-        .single()
-        .toEntity<CompetitionGoal>()
-}
+        .limit(1)
+        .firstOrNull()
+        ?.toEntity<CompetitionGoal>()
 
 /** All goals in [competitionID], newest first. */
 suspend fun goalsForCompetition(competitionID: UUID): List<CompetitionGoal> = suspendTransaction {
@@ -96,13 +114,14 @@ suspend fun goalsForCompetition(competitionID: UUID): List<CompetitionGoal> = su
         .map { it.toEntity<CompetitionGoal>() }
 }
 
-/** Delete a single competition goal. Returns true if a row was removed. */
+/** Delete a single competition goal, and its [CompetitionGoalRevisions]. Returns true if a row was removed. */
 suspend fun deleteCompetitionGoal(
     competitionID: UUID,
     integration: String,
     metric: String,
     period: GoalPeriod,
 ): Boolean = suspendTransaction {
+    dropCompetitionRevisions(competitionID, integration, metric, period)
     CompetitionGoals.deleteWhere {
         it.run {
             (CompetitionGoals.competitionID eq competitionID) and

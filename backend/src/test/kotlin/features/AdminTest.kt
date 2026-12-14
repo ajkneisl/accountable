@@ -6,6 +6,7 @@ import auth.Totp
 import auth.RegisterRequest
 import auth.TokenResponse
 import configureModule
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.CompetitionSummary
@@ -99,6 +100,7 @@ class AdminTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 UserReports,
                 Goals,
                 GoalRevisions,
@@ -124,6 +126,7 @@ class AdminTest {
             GoalRevisions.deleteAll()
             Goals.deleteAll()
             UserReports.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

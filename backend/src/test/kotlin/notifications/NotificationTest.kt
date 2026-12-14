@@ -1,5 +1,6 @@
 package com.accountable.notifications
 
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -89,6 +90,7 @@ class NotificationTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 PushDevices,
                 NotificationOptOuts,
                 NotificationSends,
@@ -106,6 +108,7 @@ class NotificationTest {
             AppleFitnessWorkouts.deleteAll()
             AppleFitnessTable.deleteAll()
             PushDevices.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

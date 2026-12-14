@@ -1,5 +1,6 @@
 package com.accountable.features
 
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -42,6 +43,7 @@ class CompetitionGoalTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 UserIntegrations,
                 AppleFitnessWorkouts,
                 AppleFitnessTable,
@@ -49,6 +51,7 @@ class CompetitionGoalTest {
             AppleFitnessWorkouts.deleteAll()
             AppleFitnessTable.deleteAll()
             UserIntegrations.deleteAll()
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

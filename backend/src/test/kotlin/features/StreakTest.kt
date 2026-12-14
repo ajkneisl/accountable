@@ -18,6 +18,7 @@ import features.goals.dayMask
 import features.streak.streakFor
 import features.streak.StreakDayGoal
 import features.streak.StreakGoal
+import features.competition.CompetitionGoalRevisions
 import features.competition.CompetitionGoals
 import features.competition.CompetitionMembers
 import features.competition.Competitions
@@ -81,10 +82,12 @@ class StreakTest {
                 Competitions,
                 CompetitionMembers,
                 CompetitionGoals,
+                CompetitionGoalRevisions,
                 GitHubTable,
                 LeetCodeTable,
                 ScreenTimeTable,
             )
+            CompetitionGoalRevisions.deleteAll()
             CompetitionGoals.deleteAll()
             CompetitionMembers.deleteAll()
             Competitions.deleteAll()

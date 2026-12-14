@@ -267,6 +267,7 @@ suspend fun competitionDetailView(competition: Competition): CompetitionDetailRe
         CompetitionDetailResponse.serializer(),
     ) {
         val goals = goalsForCompetition(competition.id)
+        val revisions = competitionGoalRevisions(competition.id)
         val members = membersOf(competition.id)
         val now = System.currentTimeMillis()
 
@@ -274,12 +275,18 @@ suspend fun competitionDetailView(competition: Competition): CompetitionDetailRe
             members.map { member ->
                 val user = findUserByID(member.userID)
                 val username = user?.username ?: member.userID.toString()
+                val zone = zoneOf(member.userID)
+                val floor = startOfDay(member.joinedAt, zone)
+                // Each goal split at its edits, so a past day is judged by the goal as it stood.
+                val spans = goals.flatMap { it.spans(revisions, floor, zone) }
                 val streak =
                     streakFor(
                         userID = member.userID,
-                        goals = goals,
+                        goals = spans.map { it.definition },
                         now = now,
-                        floor = startOfDay(member.joinedAt, zoneOf(member.userID)),
+                        floor = floor,
+                        startedAt = spans.associate { it.definition to it.from },
+                        endsAt = spans.mapNotNull { span -> span.until?.let { span.definition to it } }.toMap(),
                     )
                 CompetitionMemberView(
                     userID = member.userID.toString(),
@@ -309,7 +316,8 @@ suspend fun competitionDetailView(competition: Competition): CompetitionDetailRe
  *
  * The competition's goals dashboard: for each shared goal, every member's Monday-anchored week of
  * daily progress `offset` weeks before the current week (0 = this week). Each member's days are
- * bucketed in their own timezone, so the columns line up by local weekday.
+ * bucketed in their own timezone, so the columns line up by local weekday. Each goal is as it stood
+ * that week (in the requester's timezone): an edit only applies from the week it was made in.
  */
 private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
@@ -328,7 +336,9 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
             CompetitionWeekResponse.serializer(),
         ) {
             val now = System.currentTimeMillis()
-            val goals = goalsForCompetition(competition.id)
+            val (weekStart, weekEnd) = weekWindow(now, requesterZone, offset)
+            val revisions = competitionGoalRevisions(competition.id)
+            val goals = goalsForCompetition(competition.id).map { it.definitionForWeek(revisions, weekEnd) }
             val members = membersOf(competition.id)
             val usernames =
                 members.associateWith {
@@ -341,15 +351,15 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                     val memberWeeks =
                         members.map { member ->
                             val zone = zoneOf(member.userID)
-                            val (weekStart, _) = weekWindow(now, zone, offset)
-                            val vals = weekValues(member.userID, goal, weekStart, zone)
+                            val (memberWeekStart, _) = weekWindow(now, zone, offset)
+                            val vals = weekValues(member.userID, goal, memberWeekStart, zone)
                             val since = maxOf(competition.createdAt, member.joinedAt)
                             CompetitionMemberWeek(
                                 userID = member.userID.toString(),
                                 username = usernames.getValue(member),
                                 vals = vals,
                                 total = vals.sum(),
-                                firstDay = firstCountedDay(weekStart, since, zone),
+                                firstDay = firstCountedDay(memberWeekStart, since, zone),
                                 connected = goal.integration in connected.getValue(member),
                             )
                         }
@@ -364,7 +374,6 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                     )
                 }
 
-            val (weekStart, weekEnd) = weekWindow(now, requesterZone, offset)
             CompetitionWeekResponse(
                 weekStart = weekStart,
                 weekEnd = weekEnd,

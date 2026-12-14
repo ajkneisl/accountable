@@ -3,6 +3,8 @@ package features.goals
 import api.Cache
 import api.Error
 import features.competition.CompetitionGoal
+import features.competition.competitionGoalRevisions
+import features.competition.definitionForWeek
 import features.competition.competitionsFor
 import features.competition.goalsForCompetition
 import features.competition.isMember
@@ -311,13 +313,16 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
     val zone = zoneOf(userID)
     val (weekStart, weekEnd) = weekWindow(System.currentTimeMillis(), zone, offset)
 
-    // A personal goal as it stood that week: edits since then only apply from their own week.
+    // The goal as it stood that week: edits since then only apply from their own week.
     val goal: GoalDefinition =
         when (val competitionID = call.request.queryParameters["competition"]) {
             null ->
                 goalFor(userID, integration, metric, period)
                     ?.definitionAt(goalRevisionsFor(userID), weekStart)
-            else -> competitionGoalFor(userID, competitionID, integration, metric, period)
+            else ->
+                competitionGoalFor(userID, competitionID, integration, metric, period)?.let {
+                    it.definitionForWeek(competitionGoalRevisions(it.competitionID), weekEnd)
+                }
         } ?: Error.notFound("goal")
 
     val vals = weekValues(userID, goal, weekStart, zone)

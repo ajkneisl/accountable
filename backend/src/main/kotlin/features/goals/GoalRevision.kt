@@ -139,14 +139,27 @@ data class GoalSpan(val definition: GoalDefinition, val from: Long, val until: L
  * revision in [revisions] (which may hold other goals' too), then the goal as it stands now.
  * Revisions that ended by [since] are left out.
  */
-fun Goal.spans(revisions: List<GoalRevision>, since: Long): List<GoalSpan> {
-    val mine = revisions.filter { it.isOf(this) && it.validUntil > since }.sortedBy { it.validUntil }
+fun Goal.spans(revisions: List<GoalRevision>, since: Long): List<GoalSpan> =
+    spansOf(this, revisions.filter { it.isOf(this) }.map { it to it.validUntil }, since)
+
+/**
+ * [current]'s life split into [GoalSpan]s from [since]: one per earlier version in [earlier], each
+ * paired with when it stopped applying and listed oldest first, then [current] from the last of
+ * those on. Of versions that stopped at the same time, the first (the one in force before any of
+ * them) is kept; versions that stopped by [since] are left out.
+ */
+fun spansOf(
+    current: GoalDefinition,
+    earlier: List<Pair<GoalDefinition, Long>>,
+    since: Long,
+): List<GoalSpan> {
     var from = since
     val spans = mutableListOf<GoalSpan>()
-    for (revision in mine) {
-        spans += GoalSpan(revision, from, revision.validUntil)
-        from = revision.validUntil
+    for ((definition, until) in earlier.distinctBy { it.second }.sortedBy { it.second }) {
+        if (until <= from) continue
+        spans += GoalSpan(definition, from, until)
+        from = until
     }
-    spans += GoalSpan(this, from, null)
+    spans += GoalSpan(current, from, null)
     return spans
 }

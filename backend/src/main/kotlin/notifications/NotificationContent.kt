@@ -1,6 +1,9 @@
 package notifications
 
 import features.competition.Competition
+import features.competition.CompetitionGoal
+import features.competition.competitionGoalRevisions
+import features.competition.definitionForWeek
 import features.competition.competitionDetailView
 import features.competition.competitionsFor
 import features.competition.firstCountedDay
@@ -432,30 +435,32 @@ private data class Placing(
  * Where [userID] places in [competition] for the week [weeksAgo] weeks back, each member's own
  * Monday to Sunday. [hit] decides whether a goal counts, from the member's per-day values and the
  * first day of the week that counts for them ([firstCountedDay]); members are then ranked by goals
- * hit, then streak.
+ * hit, then streak. Each goal is as it stood that week (see [definitionForWeek]).
  */
 private suspend fun placingOf(
     competition: Competition,
-    goals: List<GoalDefinition>,
+    goals: List<CompetitionGoal>,
     userID: UUID,
     now: Long,
     weeksAgo: Int,
     /** Whether a goal counts for a member: its goal, their week, their first day, and whether they connected its integration. */
     hit: (GoalDefinition, List<Long>, Int, Boolean) -> Boolean,
 ): Placing {
+    val revisions = competitionGoalRevisions(competition.id)
     val standings =
         competitionDetailView(competition)
             .members
             .map { member ->
                 val id = UUID.fromString(member.userID)
                 val zone = zoneOf(id)
-                val (weekStart, _) = weekWindow(now, zone, weeksAgo)
+                val (weekStart, weekEnd) = weekWindow(now, zone, weeksAgo)
                 val firstDay =
                     firstCountedDay(weekStart, maxOf(competition.createdAt, member.joinedAt), zone)
                 val connected = connectedIntegrations(id)
                 val hits =
-                    goals.count {
-                        hit(it, weekValues(id, it, weekStart, zone), firstDay, it.integration in connected)
+                    goals.count { current ->
+                        val goal = current.definitionForWeek(revisions, weekEnd)
+                        hit(goal, weekValues(id, goal, weekStart, zone), firstDay, goal.integration in connected)
                     }
                 Standing(member.username, id == userID, hits, member.streak)
             }

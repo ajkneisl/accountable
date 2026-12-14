@@ -1,5 +1,6 @@
 package features.competition
 
+import features.goals.GoalDefinition
 import features.goals.connectedIntegrations
 import features.goals.metricByDay
 import features.goals.weekOf
@@ -27,11 +28,13 @@ data class Leaderboard(val weeks: Int, val entries: List<LeaderboardEntry>)
  * a goal in has no winner. Goals are scored by [metWeek]: a daily goal has to be met on every day.
  *
  * Weeks run from the one the competition was created in up to last week, each bucketed in the
- * member's own timezone like the week board, and are scored against the goals as they stand now. A
+ * member's own timezone like the week board, and each scored against the goals as they stood that
+ * week: an edit only applies from the week it was made in (see [CompetitionGoalRevisions]). A
  * member is only in the running from the week they joined.
  */
 suspend fun leaderboardFor(competition: Competition, now: Long): Leaderboard {
     val goals = goalsForCompetition(competition.id)
+    val revisions = competitionGoalRevisions(competition.id)
     val members = membersOf(competition.id)
 
     // Per member: goals met in each completed week they were part of, newest week first.
@@ -47,15 +50,18 @@ suspend fun leaderboardFor(competition: Competition, now: Long): Leaderboard {
             goalsMet[member.userID] = emptyList()
             continue
         }
-        // One query per goal for the whole span, then each week is summed in memory.
+        // One query per version of each goal for the whole span, then each week is summed in memory.
         val spanStart = weeks.last().first
         val spanEnd = weeks.first().second
-        val values = goals.map { it to metricByDay(member.userID, it, spanStart, spanEnd) }
+        val values = HashMap<GoalDefinition, Map<Long, Long>>()
         val connected = connectedIntegrations(member.userID)
         goalsMet[member.userID] =
-            weeks.map { (start, _) ->
+            weeks.map { (start, end) ->
                 val firstDay = firstCountedDay(start, since, zone)
-                values.count { (goal, byDay) ->
+                goals.count { current ->
+                    val goal = current.definitionForWeek(revisions, end)
+                    val byDay =
+                        values[goal] ?: metricByDay(member.userID, goal, spanStart, spanEnd).also { values[goal] = it }
                     goal.metWeek(byDay.weekOf(start, zone), firstDay, goal.integration in connected)
                 }
             }
