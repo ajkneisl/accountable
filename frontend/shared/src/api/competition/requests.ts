@@ -43,6 +43,8 @@ export interface CompetitionGoal {
     minWorkoutMin?: number | null
     /** The only workout types that count, for a workouts or calories goal; null counts every type. */
     workoutTypes?: WorkoutType[] | null
+    /** The workout its card shows; absent or null picks one from {@link workoutTypes}. */
+    icon?: WorkoutType | null
 }
 
 export interface CompetitionDetail {
@@ -93,6 +95,8 @@ export interface CompetitionGoalBoard {
     minWorkoutMin?: number | null
     /** The only workout types that count, for a workouts or calories goal; null counts every type. */
     workoutTypes?: WorkoutType[] | null
+    /** The workout its card shows; absent or null picks one from {@link workoutTypes}. */
+    icon?: WorkoutType | null
 }
 
 /** The competition goals dashboard for one Monday-anchored week. */
@@ -149,6 +153,8 @@ export interface UpdateCompetitionGoalRequest {
     workoutTypes?: WorkoutType[]
     /** New name, up to 40 characters; empty goes back to its target and metric. */
     name?: string
+    /** For a workout goal, the workout its card shows; empty goes back to one picked from its workout types. */
+    icon?: WorkoutType | ""
 }
 
 /** GET /api/competitions — list competitions the caller is a member of. */

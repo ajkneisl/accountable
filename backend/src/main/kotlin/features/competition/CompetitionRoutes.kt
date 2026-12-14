@@ -7,6 +7,7 @@ import features.feed.statusPhotosIn
 import features.goals.GOAL_NAME_MAX
 import features.goals.GoalPeriod
 import features.goals.ReorderGoalsRequest
+import features.goals.goalIcon
 import features.goals.goalIDs
 import features.goals.goalName
 import features.goals.connectedIntegrations
@@ -105,6 +106,11 @@ data class UpdateCompetitionGoalRequest(
     val workoutTypes: List<WorkoutType>? = null,
     /** New name, up to [GOAL_NAME_MAX] characters; blank goes back to its target and metric. */
     val name: String? = null,
+    /**
+     * For a workout goal, the [WorkoutType] (by name) its card shows; blank goes back to one picked
+     * from its workout types.
+     */
+    val icon: String? = null,
 )
 
 /** Summary of a competition for list views. Omits members/goals. */
@@ -148,6 +154,8 @@ data class CompetitionGoalView(
     val createdAt: Long,
     val minWorkoutMin: Long? = null,
     val workoutTypes: List<WorkoutType>? = null,
+    /** The workout its card shows; null picks one from [workoutTypes]. */
+    val icon: WorkoutType? = null,
 )
 
 /** Full competition view returned by GET /api/competitions/{id}. */
@@ -202,6 +210,8 @@ data class CompetitionGoalBoard(
     val members: List<CompetitionMemberWeek>,
     val minWorkoutMin: Long? = null,
     val workoutTypes: List<WorkoutType>? = null,
+    /** The workout its card shows, as it is now; null picks one from [workoutTypes]. */
+    val icon: WorkoutType? = null,
 )
 
 /** Weekview board returned by [COMPETITION_WEEK_ROUTE]: every shared goal × every member × day. */
@@ -416,6 +426,7 @@ private val COMPETITION_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
                         members = memberWeeks,
                         minWorkoutMin = goal.minWorkoutMin,
                         workoutTypes = goal.workoutTypes?.sorted(),
+                        icon = current.icon,
                     )
                 }
 
@@ -633,7 +644,7 @@ private val COMPETITION_GOAL_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
 
 /**
  * PATCH /api/competitions/{id}/goals/{goalID} — owner changes a goal's target, minimum workout
- * length, workout types and/or name. The change applies from the current week on; weeks already over
+ * length, workout types, name and/or icon. The change applies from the current week on; weeks already over
  * keep the goal as it was (see [CompetitionGoalRevisions]).
  */
 private val COMPETITION_GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
@@ -641,13 +652,20 @@ private val COMPETITION_GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val competition = call.competitionForOwner(userID)
     val current = call.namedGoal(competition)
     val req = call.receive<UpdateCompetitionGoalRequest>()
-    if (req.target == null && req.minWorkoutMin == null && req.workoutTypes == null && req.name == null) {
+    if (
+        req.target == null &&
+            req.minWorkoutMin == null &&
+            req.workoutTypes == null &&
+            req.name == null &&
+            req.icon == null
+    ) {
         Error.text("nothing to update")
     }
     if (req.target != null && req.target <= 0) Error.text("target must be positive")
     goalName(req.name)
     if (req.minWorkoutMin != 0L) validateMinWorkout(current.integration, current.metric, req.minWorkoutMin)
     validateWorkoutTypes(current.integration, current.metric, req.workoutTypes, allowEmpty = true)
+    val icon = req.icon?.let { goalIcon(current.integration, current.metric, it) }
 
     val goal =
         updateCompetitionGoal(
@@ -657,6 +675,8 @@ private val COMPETITION_GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
             req.minWorkoutMin,
             req.workoutTypes?.toSet(),
             name = req.name,
+            setIcon = req.icon != null,
+            icon = icon,
         ) ?: Error.notFound("goal")
     goalsChanged(competition)
     call.respond(goal.toView())
@@ -756,6 +776,7 @@ private fun CompetitionGoal.toView() =
         createdAt = createdAt,
         minWorkoutMin = minWorkoutMin,
         workoutTypes = workoutTypes?.sorted(),
+        icon = icon,
     )
 
 fun Route.competitionRoutes() {

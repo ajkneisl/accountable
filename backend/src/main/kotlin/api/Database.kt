@@ -161,6 +161,8 @@ fun initDb() {
         exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS name VARCHAR(40)")
         exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0")
         exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0")
+        exec("ALTER TABLE goals ADD COLUMN IF NOT EXISTS icon VARCHAR(32)")
+        exec("ALTER TABLE competition_goals ADD COLUMN IF NOT EXISTS icon VARCHAR(32)")
     }
 }
 

@@ -77,6 +77,8 @@ data class CreateGoalRequest(
  * @param workoutTypes New workout types that count toward a workout goal; empty counts every type.
  * @param name New name, up to [GOAL_NAME_MAX] characters; blank goes back to showing the goal by its
  *   target and metric.
+ * @param icon For a workout goal, the [WorkoutType] (by name) its card shows; blank goes back to one
+ *   picked from its workout types.
  */
 @Serializable
 data class UpdateGoalRequest(
@@ -86,6 +88,7 @@ data class UpdateGoalRequest(
     val requiredDays: List<Int>? = null,
     val workoutTypes: List<WorkoutType>? = null,
     val name: String? = null,
+    val icon: String? = null,
 )
 
 /** Request body for putting goals in order: every one of them, by ID, first to last. */
@@ -118,6 +121,7 @@ fun goalIDs(ids: List<String>): List<UUID> =
  * @param minWorkoutMin Shortest workout that counts, for a workouts goal; null counts every one.
  * @param requiredDays Weekdays the goal is due, 0 = Monday. All seven unless a daily goal narrows it.
  * @param workoutTypes Workout types that count, for a workout goal; null counts every type.
+ * @param icon The workout a workout goal's card shows; null picks one from [workoutTypes].
  * @param connected Whether the user has connected [integration]. Without it a limit goal's values
  *   are stand-in zeros, and it counts as missed (see [isMet]).
  */
@@ -140,6 +144,7 @@ data class GoalResponse(
     val minWorkoutMin: Long? = null,
     val requiredDays: List<Int> = daysIn(EVERY_DAY),
     val workoutTypes: List<WorkoutType>? = null,
+    val icon: WorkoutType? = null,
     val connected: Boolean = true,
 )
 
@@ -211,6 +216,17 @@ fun validateWorkoutTypes(
         Error.text("workout types only apply to workout and calorie goals")
     }
     if (types.isEmpty() && !allowEmpty) Error.text("pick at least one workout type")
+}
+
+/**
+ * [raw] as a goal's icon: a [WorkoutType] by name, or null when blank, which goes back to one picked
+ * from its workout types. A 400 if it isn't one, or the goal isn't a workout goal. Shared with
+ * competitions.
+ */
+fun goalIcon(integration: String, metric: String, raw: String): WorkoutType? {
+    if (raw.isBlank()) return null
+    if (!takesWorkoutTypes(integration, metric)) Error.text("only workout goals take an icon")
+    return WorkoutType.entries.firstOrNull { it.name == raw } ?: Error.text("unknown workout icon '$raw'")
 }
 
 /** 400 unless [days] is absent, or a non-empty set of weekdays on a daily goal. */
@@ -290,7 +306,7 @@ suspend fun competitionGoalsView(userID: UUID): List<GoalResponse> {
                 competition.pictureVersion,
             )
         goalsForCompetition(competition.id).map {
-            buildGoalResponse(userID, it, it.id, it.name, it.createdAt, null, now, zone, source)
+            buildGoalResponse(userID, it, it.id, it.name, it.createdAt, null, now, zone, source, it.icon)
         }
     }
 }
@@ -301,7 +317,7 @@ private suspend fun buildGoalResponse(
     now: Long,
     zone: java.time.ZoneId,
 ): GoalResponse =
-    buildGoalResponse(userID, goal, goal.id, goal.name, goal.createdAt, goal.color, now, zone, null)
+    buildGoalResponse(userID, goal, goal.id, goal.name, goal.createdAt, goal.color, now, zone, null, goal.icon)
 
 /** Compose one goal's full response: current-period progress, last-7-days, and this week. */
 private suspend fun buildGoalResponse(
@@ -314,6 +330,7 @@ private suspend fun buildGoalResponse(
     now: Long,
     zone: java.time.ZoneId,
     competition: GoalCompetition?,
+    icon: WorkoutType? = null,
 ): GoalResponse {
     val (weekStart, _) = weekWindow(now, zone, 0)
     val weekVals = weekValues(userID, goal, weekStart, zone)
@@ -335,6 +352,7 @@ private suspend fun buildGoalResponse(
         minWorkoutMin = goal.minWorkoutMin,
         requiredDays = daysIn(goal.requiredDays),
         workoutTypes = goal.workoutTypes?.sorted(),
+        icon = icon,
         connected = goal.integration in connectedIntegrations(userID),
     )
 }
@@ -386,8 +404,8 @@ private val GOAL_WEEK_ROUTE: suspend RoutingContext.() -> Unit = {
 }
 
 /**
- * PATCH /api/goals/{id} — change a goal's target, color, minimum workout length, required days
- * and/or workout types; responds with the updated goal. The change applies from the current week
+ * PATCH /api/goals/{id} — change a goal's target, color, minimum workout length, required days,
+ * workout types, name and/or icon; responds with the updated goal. The change applies from the current week
  * on; earlier weeks keep the goal as it was (see [GoalRevisions]). Older apps name the goal as
  * `/{integration}/{metric}/{period}`.
  */
@@ -402,7 +420,8 @@ private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
             req.minWorkoutMin == null &&
             req.requiredDays == null &&
             req.workoutTypes == null &&
-            req.name == null
+            req.name == null &&
+            req.icon == null
     ) {
         Error.text("nothing to update")
     }
@@ -411,6 +430,7 @@ private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     if (req.minWorkoutMin != 0L) validateMinWorkout(integration, metric, req.minWorkoutMin)
     validateRequiredDays(period, req.requiredDays)
     validateWorkoutTypes(integration, metric, req.workoutTypes, allowEmpty = true)
+    val icon = req.icon?.let { goalIcon(integration, metric, it) }
 
     val updated =
         updateGoal(
@@ -422,6 +442,8 @@ private val GOAL_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
             req.requiredDays?.let(::dayMask),
             req.workoutTypes?.toSet(),
             req.name,
+            setIcon = req.icon != null,
+            icon = icon,
         )
     if (!updated) Error.notFound("goal")
     Cache.invalidateUser(userID)

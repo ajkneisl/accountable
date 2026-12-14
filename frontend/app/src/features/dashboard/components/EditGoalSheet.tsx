@@ -1,13 +1,13 @@
-// Edit sheet for a goal: its name, target, workout types (workouts and
-// calories goals), minimum workout length (workouts goals), required days
-// (daily goals) and accent color, plus the delete button (here rather than on
-// the card so it can't be hit by accident). Source, metric and cadence can't
+// Edit sheet for a goal: its name and, for a workout goal, the icon beside it;
+// target, workout types (workouts and calories goals), minimum workout length
+// (workouts goals), required days (daily goals) and accent color, plus the
+// delete button (here rather than on the card so it can't be hit by accident). Source, metric and cadence can't
 // change, so changing those means deleting the goal and creating a new one. A
 // competition's shared goal uses it too, without the color (members are drawn
 // in their own colors there) or required days.
 
 import { useState } from "react"
-import { Text, View } from "react-native"
+import { LayoutAnimation, Text, View } from "react-native"
 import {
     ApiError,
     GOAL_NAME_MAX,
@@ -21,6 +21,7 @@ import { Sheet, SheetField } from "../../../ui/Sheet"
 import { Button, ErrorList, Input } from "../../../ui/primitives"
 import { ColorPicker } from "../../habits/components/ColorPicker"
 import {
+    autoWorkoutIcon,
     formatAmount,
     goalColor,
     goalDescription,
@@ -28,6 +29,7 @@ import {
     unitLabel,
     unitScale
 } from "../types"
+import { GoalIconButton, GoalIconGrid } from "./GoalIconPicker"
 import { RequiredDaysField } from "./RequiredDaysField"
 import { WorkoutFilterFields } from "./WorkoutFilterFields"
 import { takesMinWorkout, takesWorkoutTypes } from "./workoutFilters"
@@ -49,7 +51,11 @@ export function EditGoalSheet({
         Partial<
             Pick<
                 Goal,
-                "minWorkoutMin" | "requiredDays" | "workoutTypes" | "name"
+                | "minWorkoutMin"
+                | "requiredDays"
+                | "workoutTypes"
+                | "name"
+                | "icon"
             >
         >
     /** A competition's shared goal: no color, and deleting removes it for everyone. */
@@ -61,7 +67,8 @@ export function EditGoalSheet({
      * [requiredDays] is only meaningful for a personal daily goal.
      * [workoutTypes] is null when every type counts, or for a goal that
      * doesn't take them. [name] is trimmed, and empty to show the goal by its
-     * target and metric.
+     * target and metric. [icon] is null to pick it from the workout types,
+     * and always null for a goal that doesn't take workout types.
      */
     onSave: (
         target: number,
@@ -69,7 +76,8 @@ export function EditGoalSheet({
         minWorkoutMin: number | null,
         requiredDays: number[],
         workoutTypes: WorkoutType[] | null,
-        name: string
+        name: string,
+        icon: WorkoutType | null
     ) => Promise<void>
     onDelete: () => Promise<void>
 }) {
@@ -88,6 +96,18 @@ export function EditGoalSheet({
     const [workoutTypes, setWorkoutTypes] = useState<WorkoutType[] | null>(
         goal.workoutTypes?.length ? goal.workoutTypes : null
     )
+    const showIcon = showWorkoutTypes
+    const [icon, setIcon] = useState<WorkoutType | null>(goal.icon ?? null)
+    const [iconsOpen, setIconsOpen] = useState(false)
+    // Auto follows the workout types as they're changed here.
+    const autoIcon = autoWorkoutIcon({
+        integration: goal.integration,
+        workoutTypes
+    })
+    function toggleIcons() {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut)
+        setIconsOpen((open) => !open)
+    }
     const showDays = !shared && goal.period === "DAILY"
     const [requiredDays, setRequiredDays] = useState(requiredDaysOf(goal))
     const [submitting, setSubmitting] = useState(false)
@@ -113,7 +133,8 @@ export function EditGoalSheet({
                 showMinWorkout ? minWorkout : null,
                 requiredDays,
                 showWorkoutTypes ? workoutTypes : null,
-                name.trim()
+                name.trim(),
+                showIcon ? icon : null
             )
             onClose()
         } catch (err) {
@@ -187,14 +208,31 @@ export function EditGoalSheet({
             {/* Optional: without one, the goal goes by what it takes
                 (the placeholder), which keeps up with edits. */}
             <SheetField label="Name">
-                <Input
-                    value={name}
-                    onChangeText={setName}
-                    placeholder={goalDescription(goal)}
-                    maxLength={GOAL_NAME_MAX}
-                    returnKeyType="done"
-                    onSubmitEditing={submit}
-                />
+                <View className="flex-row items-center gap-3">
+                    {showIcon && (
+                        <GoalIconButton
+                            shown={icon ?? autoIcon}
+                            open={iconsOpen}
+                            onPress={toggleIcons}
+                        />
+                    )}
+                    <Input
+                        value={name}
+                        onChangeText={setName}
+                        placeholder={goalDescription(goal)}
+                        maxLength={GOAL_NAME_MAX}
+                        returnKeyType="done"
+                        onSubmitEditing={submit}
+                        className="flex-1"
+                    />
+                </View>
+                {showIcon && iconsOpen && (
+                    <GoalIconGrid
+                        value={icon}
+                        auto={autoIcon}
+                        onChange={setIcon}
+                    />
+                )}
             </SheetField>
 
             <SheetField label="Target">

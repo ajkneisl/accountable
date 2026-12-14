@@ -34,12 +34,12 @@ import {
     Button,
     Card,
     Dot,
-    IntegrationIcon,
     Mono,
     PaceTick,
     SourceTile
 } from "../../../ui/primitives"
 import { EditGoalSheet } from "../../dashboard/components/EditGoalSheet"
+import { GoalIcon } from "../../dashboard/components/GoalIcon"
 import {
     takesMinWorkout,
     takesWorkoutTypes
@@ -514,7 +514,7 @@ function GoalProgress({
                 <SourceTile
                     label={visual.glyph}
                     variant={visual.tile}
-                    icon={<IntegrationIcon name={board.integration} />}
+                    icon={<GoalIcon goal={board} />}
                 />
                 <View className="flex-1 gap-0.5">
                     <Text
@@ -828,7 +828,7 @@ function GoalChip({
             className="items-center justify-center"
         >
             <View style={{ opacity: hit ? 1 : 0.35 }}>
-                <IntegrationIcon name={board.integration} size={16} />
+                <GoalIcon goal={board} size={16} />
             </View>
             {hit && (
                 <View
@@ -982,7 +982,8 @@ export function GoalsPage({
         target: number,
         minWorkoutMin: number | null,
         workoutTypes: WorkoutType[] | null,
-        name: string
+        name: string,
+        icon: WorkoutType | null
     ) {
         await updateCompetitionGoal(api, competition.id, board.id, {
             target,
@@ -992,9 +993,9 @@ export function GoalsPage({
             ...(takesMinWorkout(board.integration, board.metric)
                 ? { minWorkoutMin: minWorkoutMin ?? 0 }
                 : {}),
-            // Empty counts every type again.
+            // Empty counts every type again, and picks the icon from them.
             ...(takesWorkoutTypes(board.integration, board.metric)
-                ? { workoutTypes: workoutTypes ?? [] }
+                ? { workoutTypes: workoutTypes ?? [], icon: icon ?? "" }
                 : {})
         })
         onChanged()
@@ -1142,9 +1143,17 @@ export function GoalsPage({
                         minWorkoutMin,
                         _days,
                         workoutTypes,
-                        name
+                        name,
+                        icon
                     ) =>
-                        save(editing, target, minWorkoutMin, workoutTypes, name)
+                        save(
+                            editing,
+                            target,
+                            minWorkoutMin,
+                            workoutTypes,
+                            name,
+                            icon
+                        )
                     }
                     onDelete={() => remove(editing)}
                 />

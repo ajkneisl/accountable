@@ -78,6 +78,12 @@ object Goals : Table("goals") {
     val name = varchar("name", GOAL_NAME_MAX).nullable()
 
     /**
+     * The workout its card shows, for a workout goal; null picks one from [workoutTypes] when they
+     * name a single type, and the integration's own icon otherwise.
+     */
+    val icon = enumerationByName("icon", 32, WorkoutType::class).nullable()
+
+    /**
      * Where it's listed among its owner's goals, lowest first; ties go newest first. A new goal goes
      * above the rest, and [reorderGoals] sets them all.
      */
@@ -100,6 +106,7 @@ object Goals : Table("goals") {
  * @param requiredDays Weekdays a daily goal is due; see [GoalDefinition.requiredDays].
  * @param workoutTypes Workout types that count, for a workout goal; null counts every type.
  * @param name What the user calls it; null shows it by its target and metric.
+ * @param icon The workout its card shows, for a workout goal; null picks one from [workoutTypes].
  * @param id The goal's own identity: several goals can share a metric and period.
  */
 @MappedTable(Goals::class)
@@ -115,6 +122,7 @@ data class Goal(
     override val requiredDays: Int = EVERY_DAY,
     override val workoutTypes: Set<WorkoutType>? = null,
     val name: String? = null,
+    val icon: WorkoutType? = null,
     val id: UUID = UUID.randomUUID(),
 ) : GoalDefinition
 
@@ -282,7 +290,8 @@ private fun Transaction.findGoals(
  * Change [userID]'s goal [id]: its target, color, minimum workout length, required days, workout
  * types and/or name; null fields are left as they are, a [minWorkoutMin] of 0 removes the minimum,
  * an empty [workoutTypes] counts every type again, and a blank [name] goes back to showing it by
- * its target and metric. Returns true if [userID] has the goal.
+ * its target and metric. With [setIcon], [icon] replaces its icon, null going back to one picked
+ * from its workout types. Returns true if [userID] has the goal.
  *
  * The change holds from the current week (in [userID]'s timezone) on. Weeks before it keep the
  * goal as it was: see [GoalRevisions].
@@ -296,6 +305,8 @@ suspend fun updateGoal(
     requiredDays: Int? = null,
     workoutTypes: Set<WorkoutType>? = null,
     name: String? = null,
+    setIcon: Boolean = false,
+    icon: WorkoutType? = null,
 ): Boolean {
     val weekStart = weekWindow(System.currentTimeMillis(), zoneOf(userID), 0).first
     return suspendTransaction {
@@ -319,6 +330,7 @@ suspend fun updateGoal(
             if (requiredDays != null) it[Goals.requiredDays] = requiredDays
             if (workoutTypes != null) it[Goals.workoutTypes] = encodeWorkoutTypes(nextTypes)
             if (name != null) it[Goals.name] = goalName(name)
+            if (setIcon) it[Goals.icon] = icon
         } > 0
     }
 }

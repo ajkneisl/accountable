@@ -148,7 +148,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
             minWorkoutMin: number | null,
             requiredDays: number[],
             workoutTypes: WorkoutType[] | null,
-            name: string
+            name: string,
+            icon: WorkoutType | null
         ) => {
             const updated = await updateGoal(api, goal.id, {
                 target,
@@ -159,9 +160,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                 ...(takesMinWorkout(goal.integration, goal.metric)
                     ? { minWorkoutMin: minWorkoutMin ?? 0 }
                     : {}),
-                // Empty counts every type again.
+                // Empty counts every type again, and picks the icon from them.
                 ...(takesWorkoutTypes(goal.integration, goal.metric)
-                    ? { workoutTypes: workoutTypes ?? [] }
+                    ? { workoutTypes: workoutTypes ?? [], icon: icon ?? "" }
                     : {}),
                 ...(goal.period === "DAILY" ? { requiredDays } : {})
             })
@@ -256,7 +257,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                         minWorkoutMin,
                         requiredDays,
                         workoutTypes,
-                        name
+                        name,
+                        icon
                     ) =>
                         saveGoal(
                             editing,
@@ -265,7 +267,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
                             minWorkoutMin,
                             requiredDays,
                             workoutTypes,
-                            name
+                            name,
+                            icon
                         )
                     }
                     onDelete={() => removeGoal(editing)}

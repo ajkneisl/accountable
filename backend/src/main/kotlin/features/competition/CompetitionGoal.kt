@@ -49,6 +49,12 @@ object CompetitionGoals : Table("competition_goals") {
     val name = varchar("name", GOAL_NAME_MAX).nullable()
 
     /**
+     * The workout its card shows, for a workout goal; null picks one from [workoutTypes] when they
+     * name a single type, and the integration's own icon otherwise.
+     */
+    val icon = enumerationByName("icon", 32, WorkoutType::class).nullable()
+
+    /**
      * Where it's listed among the competition's goals, the same for every member, lowest first;
      * ties go newest first. A new goal goes above the rest, and [reorderCompetitionGoals] sets them
      * all.
@@ -60,7 +66,8 @@ object CompetitionGoals : Table("competition_goals") {
 
 /**
  * A single shared goal in a [Competition]. [name] is what the owner calls it, or null to show it by
- * its target and metric; [id] is its own identity.
+ * its target and metric; [icon] is the workout its card shows, or null to pick one from
+ * [workoutTypes]; [id] is its own identity.
  */
 @MappedTable(CompetitionGoals::class)
 data class CompetitionGoal(
@@ -73,6 +80,7 @@ data class CompetitionGoal(
     override val minWorkoutMin: Long? = null,
     override val workoutTypes: Set<WorkoutType>? = null,
     val name: String? = null,
+    val icon: WorkoutType? = null,
     val id: UUID = UUID.randomUUID(),
 ) : GoalDefinition
 
@@ -166,7 +174,8 @@ suspend fun upsertCompetitionGoal(
  * Change [competitionID]'s goal [id]: its target, minimum workout length, workout types and/or
  * name; null fields are left as they are, a [minWorkoutMin] of 0 removes the minimum, an empty
  * [workoutTypes] counts every type again, and a blank [name] goes back to showing it by its target
- * and metric. The change holds from the week of [now] on: weeks already
+ * and metric. With [setIcon], [icon] replaces its icon, null going back to one picked from its
+ * workout types. The change holds from the week of [now] on: weeks already
  * over keep the goal as it was (see [CompetitionGoalRevisions]). Null if there's no such goal.
  */
 suspend fun updateCompetitionGoal(
@@ -177,6 +186,8 @@ suspend fun updateCompetitionGoal(
     workoutTypes: Set<WorkoutType>? = null,
     now: Long = System.currentTimeMillis(),
     name: String? = null,
+    setIcon: Boolean = false,
+    icon: WorkoutType? = null,
 ): CompetitionGoal? = suspendTransaction {
     val current = findCompetitionGoal(competitionID, id) ?: return@suspendTransaction null
     val next =
@@ -188,6 +199,7 @@ suspend fun updateCompetitionGoal(
                 if (workoutTypes != null) normalizeWorkoutTypes(workoutTypes.ifEmpty { null })
                 else current.workoutTypes,
             name = if (name != null) goalName(name) else current.name,
+            icon = if (setIcon) icon else current.icon,
         )
     keepCompetitionRevision(current, next, now)
     CompetitionGoals.update({ CompetitionGoals.id eq id }) {
@@ -195,6 +207,7 @@ suspend fun updateCompetitionGoal(
         it[CompetitionGoals.minWorkoutMin] = next.minWorkoutMin
         it[CompetitionGoals.workoutTypes] = encodeWorkoutTypes(next.workoutTypes)
         it[CompetitionGoals.name] = next.name
+        it[CompetitionGoals.icon] = next.icon
     }
     next
 }

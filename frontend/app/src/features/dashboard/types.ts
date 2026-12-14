@@ -61,6 +61,29 @@ export function goalOnFill(goal: Goal, scheme: Scheme = "light"): string {
         : onFill.light
 }
 
+/**
+ * The workout a goal's icon is picked from its workout types: the one type it
+ * counts, if it counts only one. Null otherwise, or for a goal that isn't on
+ * workouts.
+ */
+export function autoWorkoutIcon(
+    goal: Pick<Goal, "integration" | "workoutTypes">
+): WorkoutType | null {
+    if (goal.integration !== "apple_fitness") return null
+    return goal.workoutTypes?.length === 1 ? goal.workoutTypes[0] : null
+}
+
+/**
+ * The workout a goal's card shows: the icon picked for it, or else
+ * {@link autoWorkoutIcon}. Null shows its integration's own icon.
+ */
+export function goalWorkoutIcon(
+    goal: Pick<Goal, "integration" | "workoutTypes" | "icon">
+): WorkoutType | null {
+    if (goal.integration !== "apple_fitness") return null
+    return goal.icon ?? autoWorkoutIcon(goal)
+}
+
 /** Pretty unit name for a (integration, metric) pair. */
 export function unitLabel(integration: string, metric: string): string {
     if (integration === "github" && metric === "commits") return "commits"

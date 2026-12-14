@@ -23,7 +23,6 @@ import {
     Bar,
     Button,
     Card,
-    IntegrationIcon,
     Mono,
     PaceTick,
     SourceTile
@@ -41,6 +40,7 @@ import {
     meetsTarget,
     unitLabel
 } from "../types"
+import { GoalIcon } from "./GoalIcon"
 import { WeekChart } from "./WeekChart"
 
 const DAY_MS = 86_400_000
@@ -219,7 +219,7 @@ export function GoalCard({
                 <SourceTile
                     label={visual.glyph}
                     variant={visual.tile}
-                    icon={<IntegrationIcon name={goal.integration} />}
+                    icon={<GoalIcon goal={goal} />}
                 />
                 <View className="flex-1">
                     <Text className="text-base font-semibold tracking-tight text-ink">

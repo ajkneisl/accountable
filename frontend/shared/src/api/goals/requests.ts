@@ -46,6 +46,11 @@ export interface Goal {
     /** For a workouts or calories goal, the only workout types that count; null counts every type. */
     workoutTypes?: WorkoutType[] | null
     /**
+     * The workout a workout goal's card shows; absent or null picks
+     * one from {@link workoutTypes} (see `goalWorkoutIcon` in the app).
+     */
+    icon?: WorkoutType | null
+    /**
      * Whether the user has connected the goal's integration; absent means yes.
      * Without it a limit's values are stand-in zeros, and it counts as missed.
      */
@@ -89,6 +94,8 @@ export interface UpdateGoalRequest {
     workoutTypes?: WorkoutType[]
     /** New name, up to {@link GOAL_NAME_MAX} characters; empty goes back to its target and metric. */
     name?: string
+    /** For a workout goal, the workout its card shows; empty goes back to one picked from its workout types. */
+    icon?: WorkoutType | ""
 }
 
 /**
