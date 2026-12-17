@@ -487,6 +487,25 @@ suspend fun removeWorkout(userID: UUID, workoutID: UUID): Boolean {
 }
 
 /**
+ * Remove [userID]'s workouts that were imported from the Apple Health workouts with these
+ * [externalIDs] (HealthKit UUIDs) and then deleted from Health. IDs that were never imported, or
+ * whose workout was already removed here, are skipped. The import markers stay, so a deleted
+ * workout can't come back on a later sync. Returns the IDs of the workouts removed.
+ */
+suspend fun removeDeletedImports(userID: UUID, externalIDs: List<String>): List<UUID> {
+    if (externalIDs.isEmpty()) return emptyList()
+    val workoutIDs = suspendTransaction {
+        AppleHealthImports.selectAll()
+            .where {
+                (AppleHealthImports.userID eq userID) and
+                    (AppleHealthImports.externalID inList externalIDs.distinct())
+            }
+            .mapNotNull { it[AppleHealthImports.workoutID] }
+    }
+    return workoutIDs.filter { removeWorkout(userID, it) }
+}
+
+/**
  * Rebuild [userID]'s daily rollup ([AppleFitnessTable]) from their stored workout events, bucketed
  * in their current timezone. Run after a timezone change re-buckets days, since the rollup is keyed
  * by local midnight and old rows would otherwise linger under stale keys (and miss events).

@@ -19,7 +19,7 @@
         },
         "android": {
             "package": "app.umn.acc",
-            "versionCode": 8,
+            "versionCode": 9,
             "googleServicesFile": "./google-services.json",
             "adaptiveIcon": {
                 "foregroundImage": "./assets/adaptive-icon.png",

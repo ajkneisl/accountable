@@ -39,6 +39,14 @@ export async function syncAppleHealthWorkouts(
     return 0
 }
 
+/** Remove workouts deleted from Health since [anchor]. Resolves to the next anchor and how many were removed. */
+export async function syncAppleHealthDeletions(
+    _api: ApiConfig,
+    anchor: string | null
+): Promise<{ anchor: string | null; removed: number }> {
+    return { anchor, removed: 0 }
+}
+
 /** Import per-day sleep totals since [since] (ms epoch). Resolves to how many days were written. */
 export async function syncAppleHealthSleep(
     _api: ApiConfig,

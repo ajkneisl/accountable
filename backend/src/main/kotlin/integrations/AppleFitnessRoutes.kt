@@ -51,6 +51,12 @@ private const val MAX_IMPORT = 500
 /** How many of the posted workouts were new. */
 @Serializable data class ImportWorkoutsResponse(val imported: Int)
 
+/** Request body for reporting workouts deleted from Apple Health, by HealthKit UUID. */
+@Serializable data class DeletedWorkoutsRequest(val externalIDs: List<String>)
+
+/** How many of the reported workouts were removed. */
+@Serializable data class DeletedWorkoutsResponse(val removed: Int)
+
 /** GET /api/integrations/apple_fitness/workouts?date={ms} — workouts for the day containing date. */
 private val WORKOUT_LIST_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
@@ -126,6 +132,26 @@ private val WORKOUT_IMPORT_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(ImportWorkoutsResponse(imported.changed))
 }
 
+/**
+ * POST /api/integrations/apple_fitness/workouts/deleted — remove imported workouts that were deleted
+ * from Apple Health. Idempotent: UUIDs never imported, or already removed, are skipped.
+ */
+private val WORKOUT_DELETED_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val req = call.receive<DeletedWorkoutsRequest>()
+    if (req.externalIDs.size > MAX_IMPORT) Error.text("at most $MAX_IMPORT workouts per call")
+    req.externalIDs.forEach {
+        if (it.isBlank() || it.length > 64) Error.text("invalid externalID")
+    }
+    val removed = removeDeletedImports(userID, req.externalIDs)
+    if (removed.isNotEmpty()) {
+        Cache.invalidateUser(userID)
+        removed.forEach { deleteWorkoutPost(userID, it) }
+        publishFeed(userID)
+    }
+    call.respond(DeletedWorkoutsResponse(removed.size))
+}
+
 /** DELETE /api/integrations/apple_fitness/workouts/{id} — remove a workout. */
 private val WORKOUT_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
@@ -154,6 +180,7 @@ fun Route.appleFitnessRoutes() {
         get("", WORKOUT_LIST_ROUTE)
         post("", WORKOUT_CREATE_ROUTE)
         post("/import", WORKOUT_IMPORT_ROUTE)
+        post("/deleted", WORKOUT_DELETED_ROUTE)
         delete("/{id}", WORKOUT_DELETE_ROUTE)
     }
 }

@@ -1,6 +1,8 @@
 // HealthKit access for the Apple Health integration. Workouts are read on the
 // device and posted to the backend's import endpoint, which dedupes them by
 // HealthKit UUID, so a sync can always safely re-send an overlapping window.
+// Workouts deleted from Health are found with an anchored query and removed
+// from the backend too.
 // Sleep is totalled per day on the device and posted as one figure per day,
 // which replaces that day's stored total — so it's just as safe to re-send.
 // Steps and distance work the same way, with HealthKit doing the per-day
@@ -17,7 +19,8 @@ import {
     importDistance,
     importSleep,
     importSteps,
-    importWorkouts
+    importWorkouts,
+    removeDeletedWorkouts
 } from "@shared/index"
 import {
     DAY_IMPORT_PAGE as SLEEP_IMPORT_PAGE,
@@ -367,6 +370,57 @@ export async function syncAppleHealthWorkouts(
         imported += res.imported
     }
     return imported
+}
+
+/**
+ * Most workouts and deletions read per anchored query. A first run, with no
+ * anchor yet, walks every workout in Health, so it's read a page at a time.
+ */
+const ANCHOR_PAGE = 500
+
+/**
+ * Remove the workouts that were deleted from Health since [anchor] (an opaque
+ * HealthKit anchor from the last call, or null the first time). Resolves to the
+ * anchor to pass next time, and how many workouts were removed. On a failure it
+ * rejects, and the caller keeps the old anchor, so the same deletions are
+ * reported again next time (removing is idempotent).
+ *
+ * HealthKit only reports deletions made after an anchor was taken, so a first
+ * call removes nothing: it only takes the anchor.
+ */
+export async function syncAppleHealthDeletions(
+    api: ApiConfig,
+    anchor: string | null
+): Promise<{ anchor: string | null; removed: number }> {
+    const hk = getHealthKit()
+    if (!hk) return { anchor, removed: 0 }
+
+    let next = anchor ?? undefined
+    const deleted: string[] = []
+    for (;;) {
+        const page = await hk.queryWorkoutSamplesWithAnchor({
+            limit: ANCHOR_PAGE,
+            anchor: next
+        })
+        // Only deletions matter here; new workouts come in through the import.
+        page.workouts.forEach((w) => w.dispose())
+        page.deletedSamples.forEach((s) => deleted.push(s.uuid))
+        const advanced = page.newAnchor !== next
+        next = page.newAnchor
+        // The limit covers samples and deletions together.
+        const count = page.workouts.length + page.deletedSamples.length
+        if (count < ANCHOR_PAGE || !advanced) break
+    }
+
+    let removed = 0
+    for (let i = 0; i < deleted.length; i += IMPORT_PAGE) {
+        const res = await removeDeletedWorkouts(
+            api,
+            deleted.slice(i, i + IMPORT_PAGE)
+        )
+        removed += res.removed
+    }
+    return { anchor: next ?? null, removed }
 }
 
 /**

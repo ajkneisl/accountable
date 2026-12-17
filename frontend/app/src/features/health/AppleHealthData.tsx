@@ -36,6 +36,7 @@ import {
     onHealthChange,
     requestAppleHealthAccess,
     type HealthChange,
+    syncAppleHealthDeletions,
     syncAppleHealthDistance,
     syncAppleHealthSleep,
     syncAppleHealthSteps,
@@ -60,6 +61,12 @@ const LAST_SYNC_KEY = "accountable_apple_health_synced_v2"
  * month of sleep once with the corrected totals.
  */
 const SLEEP_SYNC_KEY = "accountable_apple_health_sleep_synced_v2"
+/**
+ * HealthKit's anchor for workouts, marking how far deletions from Health have
+ * been read. Missing means the next sync only takes one (see
+ * syncAppleHealthDeletions).
+ */
+const WORKOUT_ANCHOR_KEY = "accountable_apple_health_workout_anchor"
 /** Steps' own last sync, for the same reason as sleep's. */
 const STEPS_SYNC_KEY = "accountable_apple_health_steps_synced"
 /** Distance's own last sync, likewise: links made before it was read get it backfilled. */
@@ -130,6 +137,7 @@ export async function forgetAppleHealth(): Promise<void> {
         // Explicitly off, so the HealthKit permission fallback doesn't reconnect.
         writeKey(CONNECTED_KEY, "0"),
         writeKey(LAST_SYNC_KEY, null),
+        writeKey(WORKOUT_ANCHOR_KEY, null),
         writeKey(SLEEP_SYNC_KEY, null),
         writeKey(STEPS_SYNC_KEY, null),
         writeKey(DISTANCE_SYNC_KEY, null)
@@ -148,6 +156,13 @@ async function importSince(
 ): Promise<boolean> {
     const since = from === null ? now - BACKFILL_MS : from - OVERLAP_MS
     const imported = await syncAppleHealthWorkouts(api, since)
+    // A server that doesn't take deletions yet mustn't fail the rest. The
+    // anchor only moves once they're sent, so a failure sends them again.
+    const deletions = await syncAppleHealthDeletions(
+        api,
+        await readKey(WORKOUT_ANCHOR_KEY)
+    ).catch(() => null)
+    if (deletions?.anchor) await writeKey(WORKOUT_ANCHOR_KEY, deletions.anchor)
     const [sleepSynced, stepsSynced, distanceSynced] = await Promise.all([
         readKey(SLEEP_SYNC_KEY),
         readKey(STEPS_SYNC_KEY),
@@ -173,6 +188,7 @@ async function importSince(
     ])
     return (
         imported > 0 ||
+        (deletions?.removed ?? 0) > 0 ||
         sleepChanged > 0 ||
         stepsChanged > 0 ||
         (distanceChanged ?? 0) > 0

@@ -354,6 +354,17 @@ async function sessionProof(
     }
 }
 
+/**
+ * Workouts deleted from Health. Not read on Android yet (Health Connect's
+ * getChanges could report them), so this removes nothing.
+ */
+export async function syncAppleHealthDeletions(
+    _api: ApiConfig,
+    anchor: string | null
+): Promise<{ anchor: string | null; removed: number }> {
+    return { anchor, removed: 0 }
+}
+
 export async function syncAppleHealthWorkouts(
     api: ApiConfig,
     since: number

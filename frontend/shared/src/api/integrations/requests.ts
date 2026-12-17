@@ -291,6 +291,25 @@ export function importWorkouts(
 }
 
 /**
+ * POST /api/integrations/apple_fitness/workouts/deleted — remove imported
+ * workouts that were deleted from Apple Health, by HealthKit UUID (at most 500
+ * per call). UUIDs never imported, or already removed, are skipped, so this is
+ * safe to repeat. Resolves to how many were removed.
+ */
+export function removeDeletedWorkouts(
+    config: ApiConfig,
+    externalIDs: string[]
+): Promise<{ removed: number }> {
+    return request(
+        config,
+        "POST",
+        "/integrations/apple_fitness/workouts/deleted",
+        { externalIDs },
+        { auth: true }
+    )
+}
+
+/**
  * One day's Apple Health sleep total. `endedAt` (ms epoch) is when that day's
  * last sleep ended and decides which local day the total counts toward.
  */

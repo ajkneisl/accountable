@@ -13,6 +13,7 @@ import integrations.ImportedWorkout
 import integrations.WorkoutType
 import integrations.addWorkout
 import integrations.importWorkouts
+import integrations.removeDeletedImports
 import integrations.removeWorkout
 import integrations.api.UserIntegrations
 import integrations.api.startOfDay
@@ -159,6 +160,22 @@ class AppleFitnessTest {
         val walk = ImportedWorkout("hk-4", WorkoutType.WALK, 40, 300, lateEveningLocal)
         assertEquals(0, importWorkouts(testUserID, listOf(walk)))
         assertEquals(0, workoutsForDay(testUserID, lateEveningLocal).size)
+    }
+
+    @Test
+    fun `a workout deleted from Health is removed and stays removed`() = runBlocking {
+        val run = ImportedWorkout("hk-5", WorkoutType.RUN, 30, 250, lateEveningLocal)
+        val walk = ImportedWorkout("hk-6", WorkoutType.WALK, 20, 100, lateEveningLocal)
+        importWorkouts(testUserID, listOf(run, walk))
+
+        assertEquals(1, removeDeletedImports(testUserID, listOf("hk-5", "hk-unknown")).size)
+        assertEquals(WorkoutType.WALK, workoutsForDay(testUserID, lateEveningLocal).single().type)
+        assertEquals(1L, AppleFitness.getDay(testUserID, lateEveningLocal)?.data?.workouts)
+
+        // Reported again, or re-sent by an older sync window: nothing changes.
+        assertEquals(0, removeDeletedImports(testUserID, listOf("hk-5")).size)
+        assertEquals(0, importWorkouts(testUserID, listOf(run)))
+        assertEquals(1, workoutsForDay(testUserID, lateEveningLocal).size)
     }
 
     @Test
