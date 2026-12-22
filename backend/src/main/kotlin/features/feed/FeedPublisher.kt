@@ -39,7 +39,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import org.jetbrains.exposed.sql.Op
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.batchInsert
 import org.jetbrains.exposed.sql.deleteWhere
@@ -235,6 +238,7 @@ private suspend fun workoutDrafts(
                     manual = row[AppleFitnessWorkouts.entrySource] == WorkoutSource.MANUAL,
                     photoID = row[AppleFitnessWorkouts.photoID]?.toString(),
                     proof = row.workoutProof(),
+                    caption = row[AppleFitnessWorkouts.caption],
                 ),
             happenedAt = minOf(now, happenedAt),
             // A goal limited to other workout types has nothing to show on this one's card.
@@ -279,9 +283,14 @@ suspend fun workoutOfPost(userID: UUID, postID: UUID): UUID? = suspendTransactio
         .limit(1)
         .firstOrNull()
         ?.get(FeedPosts.postKey)
-        ?.takeIf { it.startsWith(WORKOUT_KEY) }
-        ?.let { runCatching { UUID.fromString(it.removePrefix(WORKOUT_KEY)) }.getOrNull() }
+        ?.let { workoutOfKey(it) }
 }
+
+/** The workout a card with this [postKey] is for; null if it isn't a workout's. */
+internal fun workoutOfKey(postKey: String): UUID? =
+    postKey
+        .takeIf { it.startsWith(WORKOUT_KEY) }
+        ?.let { runCatching { UUID.fromString(it.removePrefix(WORKOUT_KEY)) }.getOrNull() }
 
 /** Works out where goals stood on a given day, reading each metric's window only once. */
 private class GoalEvaluator(val userID: UUID, val zone: ZoneId, val now: Long) {
@@ -322,13 +331,29 @@ private suspend fun save(
     drafts: List<Draft>,
     retracted: List<String>,
     now: Long,
-) = suspendTransaction {
-    if (retracted.isNotEmpty()) {
-        FeedPosts.deleteWhere {
-            it.run { (FeedPosts.actorID eq userID) and (FeedPosts.postKey inList retracted) }
-        }
+) {
+    val photos = suspendTransaction {
+        val photos =
+            if (retracted.isEmpty()) emptyList()
+            else deletePosts((FeedPosts.actorID eq userID) and (FeedPosts.postKey inList retracted))
+        if (drafts.isNotEmpty()) saveDrafts(userID, drafts, now)
+        photos
     }
-    if (drafts.isEmpty()) return@suspendTransaction
+    deleteFeedPhotos(photos)
+}
+
+/**
+ * Delete the cards matching [condition], returning the photos on their comments, to take out of
+ * storage once that's committed. Call inside a transaction.
+ */
+private fun deletePosts(condition: Op<Boolean>): List<UUID> {
+    val photos = commentPhotosOn(condition)
+    FeedPosts.deleteWhere { condition }
+    return photos
+}
+
+/** Create or update a card for each of [drafts]. Call inside a transaction. */
+private fun saveDrafts(userID: UUID, drafts: List<Draft>, now: Long) {
 
     val existing =
         FeedPosts.selectAll()
@@ -384,9 +409,28 @@ private suspend fun save(
     }
 }
 
-/** Remove a deleted workout's card, along with its likes. */
-suspend fun deleteWorkoutPost(userID: UUID, workoutID: UUID) = suspendTransaction {
-    FeedPosts.deleteWhere {
-        it.run { (FeedPosts.actorID eq userID) and (FeedPosts.postKey eq workoutKey(workoutID)) }
+/**
+ * Show [photoID], or no photo when null, on the card of [userID]'s workout [workoutID]. The card is
+ * changed directly, since publishing only reaches recent workouts and would leave an older one's
+ * card pointing at a photo that's gone. It isn't news, so the card doesn't rise.
+ */
+suspend fun setWorkoutPostPhoto(userID: UUID, workoutID: UUID, photoID: UUID?) = suspendTransaction {
+    val post =
+        FeedPosts.selectAll()
+            .where { (FeedPosts.actorID eq userID) and (FeedPosts.postKey eq workoutKey(workoutID)) }
+            .limit(1)
+            .firstOrNull() ?: return@suspendTransaction
+    val detail = workoutDetailOf(post[FeedPosts.detail]) ?: return@suspendTransaction
+    FeedPosts.update({ FeedPosts.id eq post[FeedPosts.id] }) {
+        it[FeedPosts.detail] =
+            feedJson.encodeToString(FeedDetail.serializer(), detail.copy(photoID = photoID?.toString()))
     }
+}
+
+/** Remove a deleted workout's card, along with its likes and comments. */
+suspend fun deleteWorkoutPost(userID: UUID, workoutID: UUID) {
+    val photos = suspendTransaction {
+        deletePosts((FeedPosts.actorID eq userID) and (FeedPosts.postKey eq workoutKey(workoutID)))
+    }
+    deleteFeedPhotos(photos)
 }

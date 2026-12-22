@@ -10,6 +10,7 @@ export type ReportResolution =
     | "COMMENT_DELETED"
     | "PHOTO_REMOVED"
     | "POST_DELETED"
+    | "CAPTION_REMOVED"
 
 /** What a moderator can do about a report. */
 export type ReportAction =
@@ -20,6 +21,7 @@ export type ReportAction =
     | "DELETE_COMMENT"
     | "REMOVE_PHOTO"
     | "DELETE_POST"
+    | "REMOVE_CAPTION"
 
 /** A person as the admin pages show them, as they are now. */
 export interface AdminUser {
@@ -45,15 +47,18 @@ export interface AdminReport {
     /** The reported bio's text; null for other reports. */
     reportedBio?: string | null
     /**
-     * The reported comment's text; null for other reports. A reported picture
-     * or workout photo is fetched with {@link getReportPicture}.
+     * The reported comment's text, empty if it was only photos; null for other
+     * reports. A reported picture or workout photo is fetched with {@link getReportPicture}.
      */
     reportedComment?: string | null
-    /** The reported update's text, empty if it was only photos; null for other reports. */
+    /**
+     * The reported workout caption, or the reported update's text, empty if it
+     * was only photos; null for other reports.
+     */
     reportedPostText?: string | null
     /**
-     * How many photos the reported update had; each one's copy is fetched with
-     * {@link getReportPicture} and its index.
+     * How many photos the reported update or comment had; each one's copy is
+     * fetched with {@link getReportPicture} and its index.
      */
     reportedPhotoCount?: number
     details?: string | null
@@ -87,7 +92,7 @@ export function listReports(
 
 /**
  * GET /api/admin/reports/{id}/picture — the copy kept when it was reported;
- * for an update, its [index]th photo.
+ * for an update or comment, its [index]th photo.
  */
 export function getReportPicture(
     config: ApiConfig,

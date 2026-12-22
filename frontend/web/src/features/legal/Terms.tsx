@@ -43,8 +43,8 @@ export default function Terms() {
             <ul>
                 <li>
                     Use offensive, hateful or impersonating usernames, bios,
-                    comments, photos or competition names, or harass other
-                    users.
+                    comments, captions, photos or competition names, or harass
+                    other users.
                 </li>
                 <li>
                     Log workouts that didn't happen, or use a photo that isn't

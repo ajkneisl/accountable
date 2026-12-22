@@ -83,8 +83,14 @@ export default function Privacy() {
                 camera or photos when you choose to.
             </p>
             <p>
+                <strong>Workout captions.</strong> You can write a caption on a
+                workout if you like. We store it until you clear it or delete
+                the workout. Anyone who can see the workout's update can see it.
+            </p>
+            <p>
                 <strong>Comments.</strong> The comments you write on updates,
-                until you or the update's owner delete them.
+                and a resized copy, without its metadata, of any photo you add
+                to them, until you or the update's owner delete them.
             </p>
             <p>
                 <strong>What you create.</strong> Your goals, habits and the

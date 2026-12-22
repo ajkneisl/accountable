@@ -4,7 +4,7 @@ import api.Error
 import api.MultiError
 import at.favre.lib.crypto.bcrypt.BCrypt
 import integrations.workoutPhotosOf
-import features.feed.statusPhotosOf
+import features.feed.feedPhotosOf
 import org.slf4j.LoggerFactory
 import user.ImageKind
 import user.Images
@@ -155,8 +155,8 @@ object Auth {
                 .onFailure { log.warn("couldn't list the workout photos of {}", userID, it) }
                 .getOrDefault(emptyList())
         val postPhotos =
-            runCatching { statusPhotosOf(userID) }
-                .onFailure { log.warn("couldn't list the update photos of {}", userID, it) }
+            runCatching { feedPhotosOf(userID) }
+                .onFailure { log.warn("couldn't list the feed photos of {}", userID, it) }
                 .getOrDefault(emptyList())
         val appleTokens =
             runCatching { SocialAuth.appleTokensOf(userID) }
@@ -177,7 +177,7 @@ object Auth {
         }
         postPhotos.forEach { photo ->
             runCatching { Images.storage.delete(ImageKind.POST, photo) }
-                .onFailure { log.warn("couldn't delete update photo {} of deleted user {}", photo, userID, it) }
+                .onFailure { log.warn("couldn't delete feed photo {} of deleted user {}", photo, userID, it) }
         }
     }
 

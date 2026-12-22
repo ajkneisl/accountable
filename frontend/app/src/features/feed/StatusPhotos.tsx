@@ -1,6 +1,6 @@
-// The photos on a written update, across the card: one shows whole, more sit
-// in a grid of two across. Pressing one opens them all full screen, swiping
-// between them, where someone else's update can be reported.
+// The photos on a written update or a comment, across its width: one shows
+// whole, more sit in a grid of two across. Pressing one opens them all full
+// screen, swiping between them, where someone else's can be reported.
 
 import { useState } from "react"
 import {
@@ -21,13 +21,16 @@ export function StatusPhotos({
     photoIDs,
     username,
     mine,
-    onReport
+    onReport,
+    onLongPress = onReport
 }: {
     photoIDs: string[]
     username: string
     mine: boolean
-    /** Offered full screen and on a long press, for someone else's update. */
+    /** Offered full screen, for someone else's update or comment. */
     onReport?: () => void
+    /** By default, reports it. */
+    onLongPress?: () => void
 }) {
     const api = useApi()
     const [open, setOpen] = useState<number | null>(null)
@@ -56,7 +59,7 @@ export function StatusPhotos({
                                 accessibilityLabel={`${owner} photo, ${i + 1} of ${uris.length}`}
                                 accessibilityHint="Opens it full screen"
                                 onPress={() => setOpen(i)}
-                                onLongPress={onReport}
+                                onLongPress={onLongPress}
                                 className="flex-1 active:opacity-80"
                             >
                                 <Image

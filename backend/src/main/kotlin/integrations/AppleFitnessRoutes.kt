@@ -3,6 +3,7 @@ package integrations
 import api.Cache
 import api.Error
 import features.feed.deleteWorkoutPost
+import features.feed.normalizeCaption
 import features.feed.publishFeed
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -40,6 +41,8 @@ data class LogWorkoutRequest(
     val calories: Long,
     /** Ms epoch when the workout happened. Defaults to now if omitted. */
     val happenedAt: Long? = null,
+    /** Something to say about it, shown on its card; blank or omitted for none. */
+    val caption: String? = null,
 )
 
 /** Most workouts accepted by a single import call; the app pages larger backfills. */
@@ -84,6 +87,7 @@ private val WORKOUT_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             ?: Error.text("missing workout")
     if (req.durationMin < 0) Error.text("durationMin must be non-negative")
     if (req.calories < 0) Error.text("calories must be non-negative")
+    val caption = normalizeCaption(req.caption)
     val photo = upload.file ?: Error.text("add a photo as proof of your workout")
     val jpeg = withContext(Dispatchers.IO) { photoJpeg(photo) }
 
@@ -97,6 +101,7 @@ private val WORKOUT_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
             calories = req.calories,
             happenedAt = req.happenedAt ?: System.currentTimeMillis(),
             photoID = photoID,
+            caption = caption,
         )
     Cache.invalidateUser(userID)
     publishFeed(userID)

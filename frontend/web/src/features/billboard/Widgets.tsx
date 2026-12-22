@@ -12,7 +12,7 @@ import { WidgetFrame } from "./components/WidgetFrame"
 import { CheckDot, Placeholder } from "./components/primitives"
 import { loadCompetition, loadGoals } from "./data"
 import { daysDone, goalKey, streakText } from "./format"
-import { HABIT_DAYS, HABIT_PALETTE } from "./grid"
+import { HABIT_DAYS, HABIT_PALETTE, HABIT_WEEKS, fitBands } from "./grid"
 import { useElementSize, useLive } from "./hooks"
 
 /** Columns × rows that keep [n] goal cards close to the screen's shape. */
@@ -21,23 +21,45 @@ function gridShape(n: number) {
     return { cols, rows: Math.ceil(n / cols) }
 }
 
+/**
+ * Grid styles for [n] cards in [cols] columns, with a short last row sharing out
+ * the full width rather than leaving a hole. The tracks are split finely enough
+ * that both a full row and the last one divide evenly.
+ */
+function tiling(n: number, cols: number) {
+    const rows = Math.ceil(n / cols)
+    const last = n - (rows - 1) * cols
+    return {
+        grid: {
+            gridTemplateColumns: `repeat(${cols * last}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
+        },
+        item: (i: number) => ({
+            gridColumn: `span ${i < n - last ? last : cols}`
+        })
+    }
+}
+
 /** Goal cards tiled to fill their box, with more rows than columns when it's taller than wide. */
 function GoalsGrid({ goals }: { goals: Goal[] }) {
     const [ref, { width, height }] = useElementSize<HTMLDivElement>()
     const shape = gridShape(goals.length)
-    const { cols, rows } =
-        height > width ? { cols: shape.rows, rows: shape.cols } : shape
+    const cols = height > width ? shape.rows : shape.cols
+    const { grid, item } = tiling(goals.length, cols)
     return (
         <div
             ref={ref}
             className="grid h-full gap-[1.4em]"
-            style={{
-                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
-            }}
+            style={grid}
         >
-            {goals.map((goal) => (
-                <GoalCard key={goalKey(goal)} goal={goal} fill />
+            {goals.map((goal, i) => (
+                <div
+                    key={goalKey(goal)}
+                    className="min-h-0 min-w-0"
+                    style={item(i)}
+                >
+                    <GoalCard goal={goal} fill />
+                </div>
             ))}
         </div>
     )
@@ -68,8 +90,8 @@ const HABIT_HEAD = 4.2
 
 /**
  * Columns for [n] habit cards in a [width] × [height] box, chosen so the
- * heatmap cells come out as large as they can: one column of wide rows when
- * there's height to spare, side-by-side blocks when there isn't.
+ * heatmap cells come out as large as they can once each year is wrapped to
+ * suit its card.
  */
 function habitCols(n: number, width: number, height: number, em: number) {
     let best = 1
@@ -82,8 +104,7 @@ function habitCols(n: number, width: number, height: number, em: number) {
             (height - (rows - 1) * HABIT_GAP * em) / rows -
             2 * HABIT_PAD * em -
             HABIT_HEAD * em
-        // The heatmap's fit-mode proportions: 53 weeks + labels by 7 days + labels.
-        const cell = Math.min(w / 65.4, h / 9.8)
+        const { cell } = fitBands(HABIT_WEEKS, w, h)
         if (cell > bestCell * 1.02) {
             best = cols
             bestCell = cell
@@ -105,7 +126,7 @@ function HabitTile({
     const palette = HABIT_PALETTE[habit.color]
     return (
         <div
-            className="card flex min-h-0 min-w-0 flex-col gap-[1em]"
+            className="card flex h-full min-h-0 flex-col gap-[1em]"
             style={{ padding: `${HABIT_PAD}em` }}
         >
             <div className="flex shrink-0 items-center gap-[1em]">
@@ -169,24 +190,21 @@ function HabitsGrid({
         Math.max(12, 0.0175 * Math.min(window.innerWidth, window.innerHeight))
     )
     const cols = habitCols(habits.length, width, height, em)
-    const rows = Math.ceil(habits.length / cols)
+    const { grid, item } = tiling(habits.length, cols)
     return (
         <div
             ref={ref}
             className="grid h-full"
-            style={{
-                gap: `${HABIT_GAP}em`,
-                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
-            }}
+            style={{ gap: `${HABIT_GAP}em`, ...grid }}
         >
-            {habits.map((habit) => (
-                <HabitTile
+            {habits.map((habit, i) => (
+                <div
                     key={habit.id}
-                    habit={habit}
-                    start={start}
-                    today={today}
-                />
+                    className="min-h-0 min-w-0"
+                    style={item(i)}
+                >
+                    <HabitTile habit={habit} start={start} today={today} />
+                </div>
             ))}
         </div>
     )

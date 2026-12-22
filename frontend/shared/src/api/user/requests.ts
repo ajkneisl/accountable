@@ -315,6 +315,7 @@ export type ReportReason =
     | "BIO"
     | "COMMENT"
     | "WORKOUT_PHOTO"
+    | "CAPTION"
     | "POST"
 
 /**

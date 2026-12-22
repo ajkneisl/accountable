@@ -43,6 +43,8 @@ export type FeedDetail =
           photoID?: string | null
           /** What a recorded workout carries as proof. Shown even with details off. */
           proof?: WorkoutProof | null
+          /** What its owner wrote about it ({@link setFeedPostCaption}). Shown even with details off. */
+          caption?: string | null
       }
     | { type: "apple_steps"; steps: number }
     | { type: "apple_distance"; meters: number }
@@ -106,11 +108,17 @@ export interface FeedGoalChip {
 /** Longest comment the server accepts, in characters. */
 export const MAX_COMMENT = 280
 
+/** Most photos one comment can carry. */
+export const MAX_COMMENT_PHOTOS = 4
+
 /** A comment on a card, as the requesting user sees it. */
 export interface FeedComment {
     id: string
     author: FeedPost["actor"]
+    /** Empty if it's only photos. */
     text: string
+    /** Its photos, for {@link statusPhotoUrl}, in order; absent from older servers. */
+    photoIDs?: string[]
     /** ms epoch */
     createdAt: number
     /** Whether they may delete it: it's theirs, or it's on their card. */
@@ -233,7 +241,7 @@ export function getStatusMentionable(
     })
 }
 
-/** The URL of a photo on a written update. Each has its own ID, so it's cached for good. */
+/** The URL of a photo on a written update or a comment. Each has its own ID, so it's cached for good. */
 export function statusPhotoUrl(config: ApiConfig, photoID: string): string {
     const baseUrl = config.baseUrl.replace(/\/$/, "")
     return `${baseUrl}/images/posts/${encodeURIComponent(photoID)}`
@@ -300,6 +308,25 @@ export function removeFeedPostPhoto(
     })
 }
 
+/**
+ * PUT /api/feed/{id}/caption — write or change the caption on your own
+ * workout's card, or clear it with blank text. Resolves to it as stored.
+ */
+export async function setFeedPostCaption(
+    config: ApiConfig,
+    id: string,
+    caption: string
+): Promise<string | null> {
+    const stored = await request<{ caption: string | null }>(
+        config,
+        "PUT",
+        `/feed/${encodeURIComponent(id)}/caption`,
+        { caption },
+        { auth: true }
+    )
+    return stored.caption
+}
+
 /** DELETE /api/feed/{id}/like — take back a heart. Idempotent. */
 export function unlikeFeedPost(
     config: ApiConfig,
@@ -349,19 +376,24 @@ export function getMentionable(
     )
 }
 
-/** POST /api/feed/{id}/comments — comment on a card. Resolves to the comment as stored. */
+/**
+ * POST /api/feed/{id}/comments — comment on a card: some text, up to
+ * {@link MAX_COMMENT_PHOTOS} photos (as for {@link postStatus}), or both.
+ * Resolves to the comment as stored.
+ */
 export function addComment(
     config: ApiConfig,
     postID: string,
-    text: string
+    text: string,
+    photos: (Blob | UploadFile)[] = []
 ): Promise<FeedComment> {
-    return request(
-        config,
-        "POST",
-        `/feed/${encodeURIComponent(postID)}/comments`,
-        { text },
-        { auth: true }
-    )
+    const path = `/feed/${encodeURIComponent(postID)}/comments`
+    if (photos.length === 0)
+        return request(config, "POST", path, { text }, { auth: true })
+    const form = new FormData()
+    form.append("comment", JSON.stringify({ text }))
+    for (const photo of photos) form.append("photo", photo as Blob)
+    return request(config, "POST", path, form, { auth: true })
 }
 
 /** DELETE /api/feed/{id}/comments/{commentID} — delete your comment, or one on your card. */
@@ -420,6 +452,21 @@ export function reportComment(
         config,
         "POST",
         `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}/report`,
+        { details },
+        { auth: true, expectJson: false }
+    )
+}
+
+/** POST /api/feed/{id}/caption/report — report a workout card's caption to the moderators. */
+export function reportWorkoutCaption(
+    config: ApiConfig,
+    postID: string,
+    details?: string
+): Promise<void> {
+    return request(
+        config,
+        "POST",
+        `/feed/${encodeURIComponent(postID)}/caption/report`,
         { details },
         { auth: true, expectJson: false }
     )

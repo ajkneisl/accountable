@@ -8,9 +8,11 @@ import features.competition.competitionsFor
 import features.feed.FeedComments
 import features.feed.FeedPosts
 import features.feed.removeStatus
+import features.feed.setWorkoutCaption
+import features.feed.setWorkoutPostPhoto
 import features.feed.statusExists
+import features.feed.workoutCaptions
 import features.feed.findComment
-import features.feed.publishFeed
 import features.feed.removeComment
 import integrations.AppleFitnessWorkouts
 import integrations.removeWorkoutPhoto
@@ -51,11 +53,11 @@ data class AdminUser(
  * @param reportedUsername Their username when they were reported.
  * @param reportedAvatarVersion The reported picture's version; null for other reports.
  * @param reportedBio The reported bio's text; null for other reports.
- * @param reportedComment The reported comment's text; null for other reports. A reported picture
+ * @param reportedComment The reported comment's text, empty if it was only photos; null for other reports. A reported picture
  *   or workout photo is at `GET /admin/reports/{id}/picture`.
- * @param reportedPostText The reported update's text, empty if it was only photos; null for other
+ * @param reportedPostText The reported caption, or update's text, empty if it was only photos; null for other
  *   reports.
- * @param reportedPhotoCount How many photos the reported update had; each one's copy is at
+ * @param reportedPhotoCount How many photos the reported update or comment had; each one's copy is at
  *   `GET /admin/reports/{id}/picture?index={n}`.
  * @param changedSince Whether what was reported has since changed (a new picture, name or bio)
  *   or gone (a deleted comment or photo), so acting on it would hit something nobody reported.
@@ -103,6 +105,9 @@ enum class ReportAction {
 
     /** Delete the reported update, photos and all. Only for [ReportReason.POST]. */
     DELETE_POST,
+
+    /** Clear the reported caption. Only for [ReportReason.CAPTION]. */
+    REMOVE_CAPTION,
 }
 
 /** Request body for [POST /admin/reports/{id}/resolve]. */
@@ -184,6 +189,12 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
                 .where { FeedPosts.id inList postIDs }
                 .map { it[FeedPosts.id] }
                 .toSet()
+    val liveCaptions =
+        workoutCaptions(
+            rows
+                .filter { it[UserReports.reason] == ReportReason.CAPTION }
+                .mapNotNull { it[UserReports.postID] }
+        )
 
     rows.map { row ->
         val reported = person(row[UserReports.reportedID])
@@ -209,6 +220,7 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
                     row[UserReports.commentID] in liveComments,
                     row[UserReports.photoID] in livePhotos,
                     row[UserReports.postID] in livePosts,
+                    row[UserReports.postID]?.let { liveCaptions[it] },
                 ),
             resolution = row[UserReports.resolution],
             resolvedAt = row[UserReports.resolvedAt],
@@ -218,7 +230,7 @@ suspend fun listReports(resolved: Boolean): List<AdminReport> = suspendTransacti
 }
 
 /**
- * Whether the reported person's name, picture or bio is no longer the one in [row], or the reported
+ * Whether the reported person's name, picture, bio or [caption] is no longer the one in [row], or the reported
  * comment, photo or update is gone.
  */
 private fun changedSince(
@@ -229,6 +241,7 @@ private fun changedSince(
     commentExists: Boolean,
     photoExists: Boolean,
     postExists: Boolean,
+    caption: String?,
 ): Boolean =
     when (row[UserReports.reason]) {
         ReportReason.AVATAR -> avatarVersion != row[UserReports.avatarVersion]
@@ -237,6 +250,7 @@ private fun changedSince(
         ReportReason.COMMENT -> !commentExists
         ReportReason.WORKOUT_PHOTO -> !photoExists
         ReportReason.POST -> !postExists
+        ReportReason.CAPTION -> caption != row[UserReports.postText]
     }
 
 /**
@@ -265,6 +279,7 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
             report[UserReports.commentID]?.let { findComment(it) } != null,
             report[UserReports.photoID]?.let { workoutPhotoExists(it) } == true,
             report[UserReports.postID]?.let { statusExists(it) } == true,
+            report[UserReports.postID]?.let { suspendTransaction { workoutCaptions(listOf(it))[it] } },
         )
 
     val resolution =
@@ -300,8 +315,10 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
             ReportAction.REMOVE_PHOTO -> {
                 if (reason != ReportReason.WORKOUT_PHOTO) Error.text("only a photo report can remove a photo")
                 if (stale) Error.text("that photo has already been removed")
-                // The card shows the photo, so it's republished without it.
-                removeWorkoutPhoto(report[UserReports.photoID]!!)?.let { publishFeed(it) }
+                removeWorkoutPhoto(report[UserReports.photoID]!!)?.let {
+                    setWorkoutPostPhoto(it.userID, it.workoutID, null)
+                    Cache.invalidateUser(it.userID)
+                }
                 ReportResolution.PHOTO_REMOVED
             }
             ReportAction.DELETE_POST -> {
@@ -310,6 +327,14 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                     Error.text("that update has already been deleted")
                 }
                 ReportResolution.POST_DELETED
+            }
+            ReportAction.REMOVE_CAPTION -> {
+                if (reason != ReportReason.CAPTION) Error.text("only a caption report can remove a caption")
+                if (stale || !setWorkoutCaption(report[UserReports.postID]!!, null)) {
+                    Error.text("they've changed their caption since it was reported")
+                }
+                Cache.invalidateUser(reportedID)
+                ReportResolution.CAPTION_REMOVED
             }
         }
 
@@ -326,6 +351,9 @@ suspend fun resolveReport(reportID: UUID, adminID: UUID, action: ReportAction) {
                     ReportReason.COMMENT -> UserReports.commentID eq report[UserReports.commentID]
                     ReportReason.WORKOUT_PHOTO -> UserReports.photoID eq report[UserReports.photoID]
                     ReportReason.POST -> UserReports.postID eq report[UserReports.postID]
+                    ReportReason.CAPTION ->
+                        (UserReports.postID eq report[UserReports.postID]) and
+                            (UserReports.postText eq report[UserReports.postText])
                 }
         }) {
             it[UserReports.resolution] = resolution
@@ -349,7 +377,7 @@ private fun generatedUsername(userID: UUID): String {
 }
 
 /**
- * The kept copy of the picture or photo reported in [reportID] (for an update, its [index]th photo),
+ * The kept copy of the picture or photo reported in [reportID] (for an update or comment, its [index]th photo),
  * or null if none was kept.
  */
 suspend fun reportedPicture(reportID: UUID, index: Int = 0): ByteArray? =

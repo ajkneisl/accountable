@@ -13,6 +13,7 @@ import features.competition.createCompetition
 import features.competition.joinCompetition
 import features.competition.leaveCompetition
 import features.competition.upsertCompetitionGoal
+import features.feed.setWorkoutCaption
 import features.feed.ChessDetail
 import features.feed.DistanceDetail
 import features.feed.FeedCursor
@@ -50,6 +51,8 @@ import integrations.GitHubTable
 import integrations.ImportedWorkout
 import integrations.WorkoutProof
 import features.feed.MAX_COMMENT
+import features.feed.MAX_COMMENT_PHOTOS
+import features.feed.workoutOfPost
 import features.feed.addComment
 import features.feed.commentsFor
 import features.feed.deleteComment
@@ -62,6 +65,7 @@ import features.moderation.UserReports
 import features.moderation.reportComment
 import features.moderation.reportCopyID
 import features.moderation.reportStatus
+import features.moderation.reportCaption
 import features.moderation.reportWorkoutPhoto
 import features.moderation.resolveReport
 import io.ktor.client.request.forms.formData
@@ -114,6 +118,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
@@ -1091,6 +1096,59 @@ class FeedTest {
         assertEquals(HttpStatusCode.BadRequest, client.delete("/api/feed/$manual/photo") { bearerAuth(actor) }.status)
     }
 
+    @Test
+    fun `an older workout's card follows its photo too`() = testApplication {
+        application { configureModule() }
+        val client = createClient {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val actor = client.register("actor")
+        val viewer = client.register("viewer")
+        val actorID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(actor) }.body<SelfResponse>().userID)
+        val viewerID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(viewer) }.body<SelfResponse>().userID)
+        val competition = createCompetition(actorID, "Rivals").id
+        joinCompetition(viewerID, competition)
+        upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        Thread.sleep(5)
+        importWorkouts(
+            actorID,
+            listOf(ImportedWorkout("hk-1", WorkoutType.RUN, 30, 300, System.currentTimeMillis())),
+        )
+        syncNow(actorID)
+        // Past the window publishing looks back over, so only a direct change reaches the card.
+        transaction {
+            AppleFitnessWorkouts.update({ AppleFitnessWorkouts.userID eq actorID }) {
+                it[happenedAt] = System.currentTimeMillis() - 5L * 24 * 60 * 60 * 1000
+            }
+        }
+        val card = client.feed(viewer).single()
+        val id = card.getValue("id").jsonPrimitive.content
+        suspend fun shown() =
+            (client.feed(viewer).single().getValue("detail").jsonObject["photoID"] ?: JsonNull)
+                .jsonPrimitive.contentOrNull
+        suspend fun put() =
+            Json.parseToJsonElement(client.putPhoto(actor, id).bodyAsText())
+                .jsonObject.getValue("photoID").jsonPrimitive.content
+
+        val first = put()
+        assertEquals(first, shown())
+        val second = put()
+        assertNotEquals(first, second)
+        assertEquals(second, shown())
+        assertEquals(card.getValue("lastActivityAt"), client.feed(viewer).single().getValue("lastActivityAt"))
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/feed/$id/photo") { bearerAuth(actor) }.status)
+        assertNull(shown())
+
+        // A moderator taking it down reaches the card as well.
+        put()
+        reportWorkoutPhoto(viewerID, UUID.fromString(id), null)
+        val reportID = transaction { UserReports.selectAll().single()[UserReports.id] }
+        resolveReport(reportID, viewerID, ReportAction.REMOVE_PHOTO)
+        assertNull(shown())
+    }
+
     private suspend fun HttpClient.putPhoto(token: String, postID: String) =
         submitFormWithBinaryData(
             url = "/api/feed/$postID/photo",
@@ -1284,6 +1342,165 @@ class FeedTest {
         assertEquals(0L, card.commentCount)
         assertNull((card.detail as WorkoutDetail).photoID)
         assertNull(Images.storage.get(ImageKind.WORKOUT, photoID))
+    }
+
+    @Test
+    fun `a comment can be just photos, which go when it does`() = runBlocking {
+        val (actor, viewer) = pair()
+        val postID = UUID.fromString(postStatus(actor, "hello", null).id)
+
+        assertFailsWith<Error> { addComment(viewer, postID, "", List(MAX_COMMENT_PHOTOS + 1) { png() }) }
+        // A bad photo leaves no comment.
+        assertFailsWith<Error> { addComment(viewer, postID, "hi", listOf(png(), byteArrayOf(1))) }
+        assertTrue(commentsFor(actor, postID).comments.isEmpty())
+
+        val added = addComment(viewer, postID, "  ", listOf(png(), png())).comment
+        assertEquals("", added.text)
+        assertEquals(2, added.photoIDs.size)
+        assertEquals(added.photoIDs, commentsFor(actor, postID).comments.single().photoIDs)
+        assertEquals(added.photoIDs, posts(actor).single().comments.single().photoIDs)
+        added.photoIDs.forEach { assertNotNull(Images.storage.get(ImageKind.POST, UUID.fromString(it))) }
+
+        deleteComment(actor, postID, UUID.fromString(added.id))
+        added.photoIDs.forEach { assertNull(Images.storage.get(ImageKind.POST, UUID.fromString(it))) }
+    }
+
+    @Test
+    fun `a comment's photos go with its card, its author or the card's owner`() = runBlocking {
+        val (actor, viewer) = pair("apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        suspend fun commentOn(postID: UUID, author: UUID): UUID =
+            UUID.fromString(addComment(author, postID, "look", listOf(png())).comment.photoIDs.single())
+        fun stored(photoID: UUID) = Images.storage.get(ImageKind.POST, photoID) != null
+
+        val status = UUID.fromString(postStatus(actor, "hello", null).id)
+        val onStatus = commentOn(status, viewer)
+        assertTrue(stored(onStatus))
+        deleteStatus(actor, status)
+        assertFalse(stored(onStatus))
+
+        val workoutID = UUID.randomUUID()
+        addWorkout(actor, WorkoutType.RUN, 30, 300, System.currentTimeMillis())
+        syncNow(actor)
+        val card = posts(viewer).single()
+        val onWorkout = commentOn(UUID.fromString(card.id), viewer)
+        deleteWorkoutPost(actor, workoutID)
+        assertTrue(stored(onWorkout))
+        deleteWorkoutPost(actor, workoutOfPost(actor, UUID.fromString(card.id))!!)
+        assertFalse(stored(onWorkout))
+
+        val theirs = commentOn(UUID.fromString(postStatus(actor, "mine", null).id), viewer)
+        val elsewhere = commentOn(UUID.fromString(postStatus(viewer, "yours", null).id), actor)
+        auth.Auth.purgeAccount(actor)
+        assertFalse(stored(theirs))
+        assertFalse(stored(elsewhere))
+    }
+
+    @Test
+    fun `a reported comment keeps a copy of its photos`() = runBlocking {
+        val (actor, viewer) = pair()
+        val postID = UUID.fromString(postStatus(actor, "hello", null).id)
+        val comment = addComment(actor, postID, "", listOf(png(), png())).comment
+        reportComment(viewer, postID, UUID.fromString(comment.id), null)
+        val report = transaction { UserReports.selectAll().single() }
+        assertEquals("", report[UserReports.comment])
+        assertEquals(2, report[UserReports.postPhotos])
+
+        resolveReport(report[UserReports.id], viewer, ReportAction.DELETE_COMMENT)
+        comment.photoIDs.forEach { assertNull(Images.storage.get(ImageKind.POST, UUID.fromString(it))) }
+        (0..1).forEach {
+            assertNotNull(Images.storage.get(ImageKind.REPORT, reportCopyID(report[UserReports.id], it)))
+        }
+    }
+
+    // --- captions
+
+    @Test
+    fun `a workout can be logged with a caption, or given one from its card`() = testApplication {
+        application { configureModule() }
+        val client = createClient {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val actor = client.register("actor")
+        val viewer = client.register("viewer")
+        val actorID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(actor) }.body<SelfResponse>().userID)
+        val viewerID =
+            UUID.fromString(client.get("/api/user") { bearerAuth(viewer) }.body<SelfResponse>().userID)
+        val competition = createCompetition(actorID, "Rivals").id
+        joinCompetition(viewerID, competition)
+        upsertCompetitionGoal(competition, "apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        Thread.sleep(5)
+        fun captionOf(post: JsonObject) =
+            (post.getValue("detail").jsonObject["caption"] ?: JsonNull).jsonPrimitive.contentOrNull
+        suspend fun put(token: String, id: String, caption: String) =
+            client.put("/api/feed/$id/caption") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody("""{"caption":"$caption"}""")
+            }
+
+        val long = "a".repeat(281)
+        assertEquals(
+            HttpStatusCode.BadRequest,
+            client.logWorkout(actor, """{"type":"WALK","durationMin":20,"calories":0,"caption":"$long"}""", png()).status,
+        )
+        val logged =
+            client.logWorkout(actor, """{"type":"WALK","durationMin":20,"calories":0,"caption":" New shoes "}""", png())
+        assertEquals(HttpStatusCode.Created, logged.status)
+        val manual = client.feed(viewer).single()
+        assertEquals("New shoes", captionOf(manual))
+
+        importWorkouts(
+            actorID,
+            listOf(ImportedWorkout("hk-1", WorkoutType.RUN, 30, 300, System.currentTimeMillis())),
+        )
+        syncNow(actorID)
+        val card = client.feed(viewer).single { it.getValue("id") != manual.getValue("id") }
+        val id = card.getValue("id").jsonPrimitive.content
+        suspend fun shown() = client.feed(viewer).single { it.getValue("id").jsonPrimitive.content == id }
+        assertNull(captionOf(card))
+
+        // Only its owner can, and it isn't news.
+        assertEquals(HttpStatusCode.NotFound, put(viewer, id, "mine now").status)
+        assertEquals(HttpStatusCode.BadRequest, put(actor, id, long).status)
+        assertEquals(HttpStatusCode.OK, put(actor, id, "Personal best").status)
+        assertEquals("Personal best", captionOf(shown()))
+        assertEquals(card.getValue("lastActivityAt"), shown().getValue("lastActivityAt"))
+        // It's kept with the workout, so publishing again doesn't lose it.
+        syncNow(actorID)
+        assertEquals("Personal best", captionOf(shown()))
+
+        assertEquals(HttpStatusCode.OK, put(actor, id, "  ").status)
+        assertNull(captionOf(shown()))
+        syncNow(actorID)
+        assertNull(captionOf(shown()))
+    }
+
+    @Test
+    fun `a reported caption can be taken down, unless it's changed since`() = runBlocking {
+        val (actor, viewer) = pair("apple_fitness", "workouts", GoalPeriod.WEEKLY, 4)
+        addWorkout(actor, WorkoutType.RUN, 30, 300, System.currentTimeMillis(), caption = "rude words")
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        fun openReport() = transaction {
+            UserReports.selectAll().where { UserReports.resolution.isNull() }.single()[UserReports.id]
+        }
+        suspend fun caption() = (posts(viewer).single().detail as WorkoutDetail).caption
+
+        assertFailsWith<Throwable> { reportCaption(actor, postID, null) }
+        reportCaption(viewer, postID, null)
+        reportCaption(viewer, postID, null)
+        val first = openReport()
+        setWorkoutCaption(postID, "worse words", owner = actor)
+        assertFailsWith<Throwable> { resolveReport(first, viewer, ReportAction.REMOVE_CAPTION) }
+        resolveReport(first, viewer, ReportAction.DISMISS)
+
+        reportCaption(viewer, postID, null)
+        assertFalse(features.moderation.listReports(resolved = false).single().changedSince)
+        resolveReport(openReport(), viewer, ReportAction.REMOVE_CAPTION)
+        assertNull(caption())
+        syncNow(actor)
+        assertNull(caption())
     }
 
     // --- written updates
@@ -1523,6 +1740,35 @@ class FeedTest {
                 .jsonPrimitive
                 .content
         assertEquals(HttpStatusCode.OK, client.get("/api/images/posts/$photoID").status)
+
+        // Comments take photos the same way.
+        val comment =
+            client.submitFormWithBinaryData(
+                url = "/api/feed/$id/comments",
+                formData =
+                    formData {
+                        append("comment", """{"text":""}""")
+                        append(
+                            "photo",
+                            png(),
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "image/png")
+                                append(HttpHeaders.ContentDisposition, "filename=\"a.png\"")
+                            },
+                        )
+                    },
+            ) {
+                bearerAuth(member)
+            }
+        assertEquals(HttpStatusCode.Created, comment.status)
+        val commentPhoto =
+            Json.parseToJsonElement(comment.bodyAsText())
+                .jsonObject["photoIDs"]!!
+                .jsonArray
+                .single()
+                .jsonPrimitive
+                .content
+        assertEquals(HttpStatusCode.OK, client.get("/api/images/posts/$commentPhoto").status)
         val photoPostID = Json.parseToJsonElement(withPhoto.bodyAsText()).jsonObject["id"]!!.jsonPrimitive.content
         val reported =
             client.post("/api/feed/$photoPostID/report") {

@@ -47,6 +47,9 @@ enum class ReportReason {
 
     /** An update they wrote: its text and photos. */
     POST,
+
+    /** The caption on one of their workouts. */
+    CAPTION,
 }
 
 /** What a moderator did about a report. */
@@ -71,13 +74,16 @@ enum class ReportResolution {
 
     /** The reported update was deleted. */
     POST_DELETED,
+
+    /** The reported caption was cleared. */
+    CAPTION_REMOVED,
 }
 
 /**
  * One person's report about another. It keeps what was reported as it was then — the username, for
  * a picture its version (with a copy of the picture under [ImageKind.REPORT]), for a bio or comment
- * its text, for a workout photo its ID (and a copy, as for a picture), and for an update its ID,
- * text and a copy of each photo (see [reportCopyID]) — since any of them may well have changed or
+ * its text, for a workout photo its ID (and a copy, as for a picture), and for an update or comment
+ * its ID, text and a copy of each photo (see [reportCopyID]) — since any of them may well have changed or
  * gone by the time it's looked at.
  */
 object UserReports : Table("user_reports") {
@@ -98,19 +104,22 @@ object UserReports : Table("user_reports") {
     /** The reported comment, for a [ReportReason.COMMENT] report; it may since have been deleted. */
     val commentID = uuid("comment_id").nullable()
 
-    /** The reported comment's text. */
+    /** The reported comment's text, empty if it was only photos. */
     val comment = varchar("comment", MAX_COMMENT).nullable()
 
     /** The reported photo, for a [ReportReason.WORKOUT_PHOTO] report. */
     val photoID = uuid("photo_id").nullable()
 
-    /** The reported update, for a [ReportReason.POST] report; it may since have been deleted. */
+    /**
+     * The reported update, for a [ReportReason.POST] report, or the workout's card, for a
+     * [ReportReason.CAPTION] one; it may since have been deleted.
+     */
     val postID = uuid("post_id").nullable()
 
-    /** The reported update's text; empty if it was only photos. */
+    /** The reported update's text, empty if it was only photos; or the reported caption. */
     val postText = varchar("post_text", MAX_STATUS).nullable()
 
-    /** How many photos the reported update had, each kept as a copy under [reportCopyID]. */
+    /** How many photos the reported update or comment had, each kept as a copy under [reportCopyID]. */
     val postPhotos = integer("post_photos").nullable()
 
     /** Anything the reporter added. */
@@ -161,6 +170,7 @@ suspend fun reportUser(
             ReportReason.BIO -> Snapshot(bio = reported.bio ?: Error.text("they have no bio"))
             ReportReason.COMMENT,
             ReportReason.WORKOUT_PHOTO,
+            ReportReason.CAPTION,
             ReportReason.POST -> Error.text("report that from the update it's on")
         }
     fileReport(reporterID, reported, reason, snapshot, note)
@@ -175,7 +185,7 @@ private data class Snapshot(
     val photoID: UUID? = null,
     val postID: UUID? = null,
     val postText: String? = null,
-    val postPhotoIDs: List<UUID> = emptyList(),
+    val photoIDs: List<UUID> = emptyList(),
 )
 
 /**
@@ -205,7 +215,7 @@ suspend fun reportComment(reporterID: UUID, postID: UUID, commentID: UUID, detai
         reporterID,
         author,
         ReportReason.COMMENT,
-        Snapshot(commentID = commentID, comment = comment.text),
+        Snapshot(commentID = commentID, comment = comment.text, photoIDs = comment.photoIDs),
         tidyDetails(details),
     )
 }
@@ -225,6 +235,24 @@ suspend fun reportWorkoutPhoto(reporterID: UUID, postID: UUID, details: String?)
 }
 
 /**
+ * Report the caption on the workout card [postID] on behalf of [reporterID], who must be able to
+ * see it. Reporting the same caption twice is a no-op.
+ */
+suspend fun reportCaption(reporterID: UUID, postID: UUID, details: String?) {
+    val (actorID, detail) = requireVisible(reporterID, postID)
+    if (actorID == reporterID) Error.text("you can't report yourself")
+    val caption = (detail as? WorkoutDetail)?.caption ?: Error.text("that update has no caption")
+    val actor = findUserByID(actorID) ?: Error.notFound("user")
+    fileReport(
+        reporterID,
+        actor,
+        ReportReason.CAPTION,
+        Snapshot(postID = postID, postText = caption),
+        tidyDetails(details),
+    )
+}
+
+/**
  * Report the written update [postID] on behalf of [reporterID], who must be able to see it.
  * Reporting the same update twice is a no-op.
  */
@@ -240,7 +268,7 @@ suspend fun reportStatus(reporterID: UUID, postID: UUID, details: String?) {
         Snapshot(
             postID = postID,
             postText = status.text,
-            postPhotoIDs = status.photoIDs.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() },
+            photoIDs = status.photoIDs.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() },
         ),
         tidyDetails(details),
     )
@@ -269,6 +297,9 @@ private suspend fun fileReport(
                                 ReportReason.COMMENT -> UserReports.commentID eq snapshot.commentID
                                 ReportReason.WORKOUT_PHOTO -> UserReports.photoID eq snapshot.photoID
                                 ReportReason.POST -> UserReports.postID eq snapshot.postID
+                                ReportReason.CAPTION ->
+                                    (UserReports.postID eq snapshot.postID) and
+                                        (UserReports.postText eq snapshot.postText)
                             }
                     }
                     .limit(1)
@@ -289,7 +320,7 @@ private suspend fun fileReport(
                 it[UserReports.photoID] = snapshot.photoID
                 it[UserReports.postID] = snapshot.postID
                 it[UserReports.postText] = snapshot.postText
-                it[UserReports.postPhotos] = snapshot.postID?.let { snapshot.postPhotoIDs.size }
+                it[UserReports.postPhotos] = (snapshot.postID ?: snapshot.commentID)?.let { snapshot.photoIDs.size }
                 it[UserReports.details] = note
                 it[createdAt] = System.currentTimeMillis()
             }
@@ -299,8 +330,9 @@ private suspend fun fileReport(
     when (reason) {
         ReportReason.AVATAR -> keepReportedPicture(reportID, ImageKind.AVATAR, reported.id)
         ReportReason.WORKOUT_PHOTO -> keepReportedPicture(reportID, ImageKind.WORKOUT, snapshot.photoID!!)
+        ReportReason.COMMENT,
         ReportReason.POST ->
-            snapshot.postPhotoIDs.forEachIndexed { index, photoID ->
+            snapshot.photoIDs.forEachIndexed { index, photoID ->
                 keepReportedPicture(reportID, ImageKind.POST, photoID, index)
             }
         else -> {}
@@ -340,6 +372,7 @@ private fun notifyModerators(
             ReportReason.COMMENT -> "comment"
             ReportReason.WORKOUT_PHOTO -> "workout photo"
             ReportReason.POST -> "update"
+            ReportReason.CAPTION -> "workout caption"
         }
     val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
     val lines = buildList {
@@ -359,13 +392,19 @@ private fun notifyModerators(
         }
         if (reason == ReportReason.COMMENT) {
             add("")
-            add("Comment: ${snapshot.comment}")
+            if (!snapshot.comment.isNullOrEmpty()) add("Comment: ${snapshot.comment}")
+        }
+        if (reason == ReportReason.CAPTION) {
+            add("")
+            add("Caption: ${snapshot.postText}")
         }
         if (reason == ReportReason.POST) {
             add("")
             if (!snapshot.postText.isNullOrEmpty()) add("Update: ${snapshot.postText}")
-            snapshot.postPhotoIDs.forEach { add("Photo: $webUrl/api/images/posts/$it") }
-            if (snapshot.postPhotoIDs.isNotEmpty()) {
+        }
+        if (reason == ReportReason.POST || reason == ReportReason.COMMENT) {
+            snapshot.photoIDs.forEach { add("Photo: $webUrl/api/images/posts/$it") }
+            if (snapshot.photoIDs.isNotEmpty()) {
                 add("Copies are kept in ${ImageKind.REPORT.folder}/, the first at $reportID.jpg.")
             }
         }

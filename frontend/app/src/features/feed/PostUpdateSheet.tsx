@@ -3,7 +3,7 @@
 // competition reaches only its members. Typing @ offers whoever it reaches.
 
 import { useEffect, useState } from "react"
-import { Image, Pressable, Text, TextInput, View } from "react-native"
+import { Pressable, Text, TextInput, View } from "react-native"
 import {
     ApiError,
     type CompetitionSummary,
@@ -16,11 +16,10 @@ import {
     useApi
 } from "@shared/index"
 import { useColors } from "../../theme"
-import { CameraIcon, CrossIcon } from "../../ui/icons"
-import { showMenu } from "../../ui/menu"
+import { CameraIcon } from "../../ui/icons"
 import { Sheet, SheetField } from "../../ui/Sheet"
 import { ErrorList, Spinner } from "../../ui/primitives"
-import { jpegUpload, pickLibraryPhotos, pickProofPhoto } from "../common/photo"
+import { jpegUpload } from "../common/photo"
 import { CompetitionIcon } from "../competition/components/CompetitionIcon"
 import {
     insertMention,
@@ -28,6 +27,7 @@ import {
     mentionAt,
     suggestionsFor
 } from "./mentions"
+import { PhotoDrafts, usePhotoDrafts } from "./photoDrafts"
 
 /** The counter shows once this close to the limit. */
 const COUNT_FROM = MAX_STATUS - 100
@@ -48,12 +48,12 @@ export function PostUpdateSheet({
     const [text, setText] = useState("")
     // Null is their own feed.
     const [audience, setAudience] = useState<string | null>(null)
-    // Shrunk JPEGs on the device, in the order they'll show.
-    const [photos, setPhotos] = useState<string[]>([])
-    const [picking, setPicking] = useState(false)
     const [busy, setBusy] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
-    const room = MAX_STATUS_PHOTOS - photos.length
+    const { photos, picking, room, choose, remove } = usePhotoDrafts(
+        MAX_STATUS_PHOTOS,
+        (message) => setErrors([message])
+    )
     const [people, setPeople] = useState<MentionableResponse["people"]>([])
     const [selection, setSelection] = useState({ start: 0, end: 0 })
     // Where the cursor goes after picking someone, for the one render that
@@ -90,41 +90,6 @@ export function PostUpdateSheet({
         setText(next.text.slice(0, MAX_STATUS))
         setSelection(cursor)
         setPlaceCursor(cursor)
-    }
-
-    async function add(pick: () => Promise<string[]>) {
-        setPicking(true)
-        try {
-            const picked = await pick()
-            setPhotos((prev) =>
-                [...prev, ...picked].slice(0, MAX_STATUS_PHOTOS)
-            )
-        } catch (err) {
-            setErrors([
-                err instanceof Error
-                    ? `Couldn't add that photo: ${err.message}`
-                    : "Couldn't add that photo."
-            ])
-        } finally {
-            setPicking(false)
-        }
-    }
-
-    function addPhotos() {
-        showMenu("Add a photo", [
-            {
-                label: "Take photo",
-                run: () =>
-                    void add(async () => {
-                        const uri = await pickProofPhoto("camera")
-                        return uri ? [uri] : []
-                    })
-            },
-            {
-                label: "Choose from library",
-                run: () => void add(() => pickLibraryPhotos(room))
-            }
-        ])
     }
 
     async function post() {
@@ -191,35 +156,8 @@ export function PostUpdateSheet({
                         className="px-4 pb-2 pt-3.5 text-ink"
                     />
                     {photos.length > 0 && (
-                        <View className="flex-row flex-wrap gap-2 px-3 pb-2">
-                            {photos.map((uri, i) => (
-                                <View key={uri}>
-                                    <Image
-                                        source={{ uri }}
-                                        accessibilityIgnoresInvertColors
-                                        accessibilityLabel={`Photo ${i + 1}`}
-                                        style={{
-                                            width: 64,
-                                            height: 64,
-                                            borderRadius: 10
-                                        }}
-                                        className="bg-bg-sunken"
-                                    />
-                                    <Pressable
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`Remove photo ${i + 1}`}
-                                        hitSlop={8}
-                                        onPress={() =>
-                                            setPhotos((prev) =>
-                                                prev.filter((p) => p !== uri)
-                                            )
-                                        }
-                                        className="absolute right-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-black/60 active:opacity-70"
-                                    >
-                                        <CrossIcon color="#fff" size={10} />
-                                    </Pressable>
-                                </View>
-                            ))}
+                        <View className="px-3 pb-2">
+                            <PhotoDrafts photos={photos} onRemove={remove} />
                         </View>
                     )}
                     <View className="flex-row items-center gap-3 px-3 pb-3">
@@ -230,7 +168,7 @@ export function PostUpdateSheet({
                                 accessibilityHint="Everyone who sees the update sees its photos."
                                 accessibilityState={{ busy: picking }}
                                 disabled={picking}
-                                onPress={addPhotos}
+                                onPress={choose}
                                 className="h-9 flex-row items-center gap-2 rounded-full border border-dashed border-line px-3.5 active:opacity-70"
                             >
                                 {picking ? (

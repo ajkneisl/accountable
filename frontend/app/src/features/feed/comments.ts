@@ -1,5 +1,6 @@
 // Comments on feed cards: how a card's comments screen tells the feeds behind
-// it what changed, and the menus for a comment or a workout's proof photo.
+// it what changed, and the menus for a comment or a workout's photo
+// or caption.
 
 import { Alert } from "react-native"
 import { router } from "expo-router"
@@ -9,6 +10,7 @@ import {
     deleteComment,
     type FeedComment,
     reportComment,
+    reportWorkoutCaption,
     reportWorkoutPhoto
 } from "@shared/index"
 import { confirm } from "../../ui/confirm"
@@ -25,6 +27,11 @@ export type CommentsChange = {
 
 type Listener = (change: CommentsChange) => void
 const listeners = new Set<Listener>()
+
+/** What stands in for a comment's photos where they don't show: "Photo", "3 photos". */
+export function photosLabel(count: number): string {
+    return count === 1 ? "Photo" : `${count} photos`
+}
 
 /** Tell every feed showing the card that its comments changed. */
 export function commentsChanged(change: CommentsChange) {
@@ -100,25 +107,7 @@ export function showCommentMenu(
                   {
                       label: "Report comment",
                       destructive: true,
-                      run: () =>
-                          void (async () => {
-                              const ok = await confirm(
-                                  `Report ${comment.author.username}'s comment?`,
-                                  `We'll review it and take it down if it breaks the rules. ${comment.author.username} won't know who reported it.`,
-                                  "Report",
-                                  true
-                              )
-                              if (!ok) return
-                              try {
-                                  await reportComment(api, postID, comment.id)
-                                  Alert.alert(
-                                      "Thanks for reporting",
-                                      "We'll take a look."
-                                  )
-                              } catch (err) {
-                                  failed("Couldn't send the report", err)
-                              }
-                          })()
+                      run: () => void askToReportComment(api, postID, comment)
                   }
               ]
             : [])
@@ -126,21 +115,47 @@ export function showCommentMenu(
     if (actions.length > 0) showMenu("Comment", actions)
 }
 
+/** Ask, then report someone else's comment. */
+export function askToReportComment(
+    api: ApiConfig,
+    postID: string,
+    comment: FeedComment
+) {
+    return askToReport(comment.author.username, "comment", () =>
+        reportComment(api, postID, comment.id)
+    )
+}
+
 /** Ask, then report the proof photo on someone else's workout card. */
-export async function reportPhoto(
+export function reportPhoto(api: ApiConfig, postID: string, username: string) {
+    return askToReport(username, "photo", () => reportWorkoutPhoto(api, postID))
+}
+
+/** Ask, then report the caption on someone else's workout card. */
+export function reportCaption(
     api: ApiConfig,
     postID: string,
     username: string
 ) {
+    return askToReport(username, "caption", () =>
+        reportWorkoutCaption(api, postID)
+    )
+}
+
+async function askToReport(
+    username: string,
+    what: string,
+    send: () => Promise<void>
+) {
     const ok = await confirm(
-        `Report ${username}'s photo?`,
+        `Report ${username}'s ${what}?`,
         `We'll review it and take it down if it breaks the rules. ${username} won't know who reported it.`,
         "Report",
         true
     )
     if (!ok) return
     try {
-        await reportWorkoutPhoto(api, postID)
+        await send()
         Alert.alert("Thanks for reporting", "We'll take a look.")
     } catch (err) {
         failed("Couldn't send the report", err)

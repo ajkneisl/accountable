@@ -1,6 +1,6 @@
 // An update's comments, opened from its comment button or the comments under
 // it: the card, every comment on it oldest first, and a box at the bottom to
-// write one. Typing @ offers the people who'd see the comment to mention.
+// write one, with photos if you like. Typing @ offers the people who'd see the comment to mention.
 // Holding a comment offers to delete it (your own, or any on your card) or
 // report it; the heart beside someone else's comment likes it. The feeds
 // behind are told what changed, so the card shows the same count there.
@@ -32,6 +32,7 @@ import {
     likeComment,
     likeFeedPost,
     MAX_COMMENT,
+    MAX_COMMENT_PHOTOS,
     type MentionableResponse,
     unlikeComment,
     unlikeFeedPost,
@@ -40,10 +41,14 @@ import {
 import { userAtom } from "../../../auth"
 import { memberFill, onMemberFill } from "../../../features/competition/colors"
 import {
+    askToReportComment,
     commentsChanged,
     showCommentMenu
 } from "../../../features/feed/comments"
+import { jpegUpload } from "../../../features/common/photo"
 import { FeedCard } from "../../../features/feed/FeedCard"
+import { PhotoDrafts, usePhotoDrafts } from "../../../features/feed/photoDrafts"
+import { StatusPhotos } from "../../../features/feed/StatusPhotos"
 import { onStatusDeleted } from "../../../features/feed/status"
 import {
     CommentText,
@@ -56,7 +61,7 @@ import { openProfile } from "../../../features/profile/open"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { BackBar } from "../../../ui/BackBar"
-import { HeartIcon, SendIcon } from "../../../ui/icons"
+import { CameraIcon, HeartIcon, SendIcon } from "../../../ui/icons"
 import { Display, ErrorList, Spinner } from "../../../ui/primitives"
 
 const MINUTE_MS = 60_000
@@ -142,16 +147,18 @@ function CommentLike({
     )
 }
 
-/** One comment: who, how long ago, what they said, and its hearts. */
+/** One comment: who, how long ago, what they said, any photos, and its hearts. */
 function CommentRow({
     comment,
     mine,
     onMenu,
+    onReport,
     onToggleLike
 }: {
     comment: FeedComment
     mine: boolean
     onMenu: () => void
+    onReport: () => void
     onToggleLike: () => void
 }) {
     const scheme = useScheme()
@@ -187,9 +194,22 @@ function CommentRow({
                     {"  "}
                     {ago(comment.createdAt)}
                 </Text>
-                <Text className="text-[15px] leading-[21px] text-ink">
-                    <CommentText comment={comment} />
-                </Text>
+                {comment.text.length > 0 && (
+                    <Text className="text-[15px] leading-[21px] text-ink">
+                        <CommentText comment={comment} />
+                    </Text>
+                )}
+                {(comment.photoIDs?.length ?? 0) > 0 && (
+                    <View className="pt-1">
+                        <StatusPhotos
+                            photoIDs={comment.photoIDs!}
+                            username={comment.author.username}
+                            mine={mine}
+                            onReport={mine ? undefined : onReport}
+                            onLongPress={onMenu}
+                        />
+                    </View>
+                )}
             </View>
             <CommentLike comment={comment} mine={mine} onPress={onToggleLike} />
         </Pressable>
@@ -214,6 +234,10 @@ export default function PostScreen() {
     const [draft, setDraft] = useState("")
     const [sending, setSending] = useState(false)
     const [sendError, setSendError] = useState<string | null>(null)
+    const { photos, picking, room, choose, remove, clear } = usePhotoDrafts(
+        MAX_COMMENT_PHOTOS,
+        setSendError
+    )
     const [keyboardUp, setKeyboardUp] = useState(false)
     const [people, setPeople] = useState<MentionableResponse["people"]>([])
     const [selection, setSelection] = useState({ start: 0, end: 0 })
@@ -308,12 +332,18 @@ export default function PostScreen() {
 
     async function send() {
         const text = draft.trim()
-        if (!id || !text || sending) return
+        if (!id || !canSend) return
         setSending(true)
         setSendError(null)
         try {
-            const comment = await addComment(api, id, text)
+            const comment = await addComment(
+                api,
+                id,
+                text,
+                photos.map(jpegUpload)
+            )
             setDraft("")
+            clear()
             changed([...comments, comment])
             requestAnimationFrame(() =>
                 scroll.current?.scrollToEnd({ animated: true })
@@ -378,7 +408,8 @@ export default function PostScreen() {
         }
     }
 
-    const canSend = draft.trim().length > 0 && !sending
+    const canSend =
+        (draft.trim().length > 0 || photos.length > 0) && !sending && !picking
 
     return (
         <SafeAreaView edges={["top"]} className="flex-1 bg-bg">
@@ -432,6 +463,13 @@ export default function PostScreen() {
                                             onToggleLike={() =>
                                                 void toggleCommentLike(c)
                                             }
+                                            onReport={() =>
+                                                void askToReportComment(
+                                                    api,
+                                                    post.id,
+                                                    c
+                                                )
+                                            }
                                             onMenu={() =>
                                                 showCommentMenu(
                                                     api,
@@ -472,7 +510,32 @@ export default function PostScreen() {
                             people={suggestions}
                             onPick={(p) => pickMention(p.username)}
                         />
+                        <PhotoDrafts
+                            photos={photos}
+                            onRemove={remove}
+                            disabled={sending}
+                        />
                         <View className="flex-row items-end gap-2.5">
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Add a photo"
+                                accessibilityState={{
+                                    busy: picking,
+                                    disabled: room <= 0 || sending
+                                }}
+                                disabled={picking || sending || room <= 0}
+                                onPress={choose}
+                                hitSlop={6}
+                                className={`h-10 w-8 items-center justify-center active:opacity-60 ${
+                                    room <= 0 ? "opacity-30" : ""
+                                }`}
+                            >
+                                {picking ? (
+                                    <Spinner size={16} />
+                                ) : (
+                                    <CameraIcon color={colors.ink3} size={24} />
+                                )}
+                            </Pressable>
                             <TextInput
                                 ref={input}
                                 value={draft}

@@ -207,7 +207,8 @@ data class ChessDetail(val games: Long, val wins: Long, val draws: Long, val los
  * The first three are null when the actor has turned details off: the card just says they worked
  * out. [manual] stays either way. It counts the same, but it's how competitors can tell the
  * difference, so it isn't one of the details a person can hide. Nor is the proof: a manual
- * workout's [photoID], and what a recorded one's [proof] says about it.
+ * workout's [photoID], and what a recorded one's [proof] says about it. The [caption] is what they
+ * chose to write on the card, so it shows too.
  */
 @Serializable
 @SerialName("apple_fitness")
@@ -218,11 +219,12 @@ data class WorkoutDetail(
     val manual: Boolean = false,
     val photoID: String? = null,
     val proof: WorkoutProof? = null,
+    val caption: String? = null,
 ) : FeedDetail() {
-    override fun totalsOnly() = WorkoutDetail(null, null, null, manual, photoID, proof)
+    override fun totalsOnly() = WorkoutDetail(null, null, null, manual, photoID, proof, caption)
 
-    /** Proof turning up later, or a photo being taken down, isn't news. */
-    override fun news() = copy(photoID = null, proof = null)
+    /** Proof turning up later, a photo being taken down, or a caption changing isn't news. */
+    override fun news() = copy(photoID = null, proof = null, caption = null)
 
     override fun summary() = "workout"
 }

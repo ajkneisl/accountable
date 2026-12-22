@@ -103,11 +103,17 @@ object AppleFitnessWorkouts : Table("apple_fitness_workouts") {
     /** [WorkoutProof.sourceApp] */
     val sourceApp = varchar("source_app", MAX_PROOF_TEXT).nullable()
 
+    /** What its owner wrote about it, shown on its card; null if nothing. */
+    val caption = varchar("caption", MAX_CAPTION).nullable()
+
     override val primaryKey = PrimaryKey(id)
 }
 
 /** Longest device or app name kept with a workout. */
 const val MAX_PROOF_TEXT = 64
+
+/** Longest caption on a workout, in characters. */
+const val MAX_CAPTION = 280
 
 /**
  * What a recorded workout carries to show it really happened, as Apple Health or Health Connect
@@ -198,6 +204,7 @@ data class WorkoutResponse(
     val source: WorkoutSource,
     val photoID: String? = null,
     val proof: WorkoutProof? = null,
+    val caption: String? = null,
 )
 
 object AppleFitness : Integration<AppleFitness.AppleFitnessData> {
@@ -317,6 +324,7 @@ suspend fun addWorkout(
     happenedAt: Long,
     source: WorkoutSource = WorkoutSource.MANUAL,
     photoID: UUID? = null,
+    caption: String? = null,
 ): WorkoutResponse {
     ensureAppleFitnessEnabled(userID)
     val zone = zoneOf(userID)
@@ -333,6 +341,7 @@ suspend fun addWorkout(
             it[AppleFitnessWorkouts.calories] = calories
             it[AppleFitnessWorkouts.entrySource] = source
             it[AppleFitnessWorkouts.photoID] = photoID
+            it[AppleFitnessWorkouts.caption] = caption
         }
     }
     AppleFitness.refresh(userID, dayStart)
@@ -344,6 +353,7 @@ suspend fun addWorkout(
         happenedAt,
         source,
         photoID?.toString(),
+        caption = caption,
     )
 }
 
@@ -563,6 +573,7 @@ suspend fun workoutsForDay(userID: UUID, date: Long): List<WorkoutResponse> {
                     source = it[AppleFitnessWorkouts.entrySource],
                     photoID = it[AppleFitnessWorkouts.photoID]?.toString(),
                     proof = it.workoutProof(),
+                    caption = it[AppleFitnessWorkouts.caption],
                 )
             }
     }
@@ -576,11 +587,11 @@ fun workoutPhotosOf(userID: UUID): List<UUID> = transaction {
 }
 
 /**
- * Take down the proof photo [photoID], for a moderator. Returns the workout's owner, whose cards
- * need republishing, or null if no workout has that photo any more.
+ * Take down the proof photo [photoID], for a moderator. Returns the workout it was on, whose card
+ * needs to drop it too, or null if no workout has that photo any more.
  */
-suspend fun removeWorkoutPhoto(photoID: UUID): UUID? {
-    val owner = suspendTransaction {
+suspend fun removeWorkoutPhoto(photoID: UUID): OwnedWorkout? {
+    val workout = suspendTransaction {
         val row =
             AppleFitnessWorkouts.selectAll()
                 .where { AppleFitnessWorkouts.photoID eq photoID }
@@ -589,12 +600,15 @@ suspend fun removeWorkoutPhoto(photoID: UUID): UUID? {
         AppleFitnessWorkouts.update({ AppleFitnessWorkouts.photoID eq photoID }) {
             it[AppleFitnessWorkouts.photoID] = null
         }
-        row[AppleFitnessWorkouts.userID]
+        OwnedWorkout(row[AppleFitnessWorkouts.userID], row[AppleFitnessWorkouts.id])
     }
     runCatching { Images.storage.delete(ImageKind.WORKOUT, photoID) }
         .onFailure { log.warn("couldn't delete workout photo {}", photoID, it) }
-    return owner
+    return workout
 }
+
+/** A workout, and whose it is. */
+data class OwnedWorkout(val userID: UUID, val workoutID: UUID)
 
 /** Whether a workout still has the proof photo [photoID]. */
 suspend fun workoutPhotoExists(photoID: UUID): Boolean = suspendTransaction {

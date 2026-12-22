@@ -1,4 +1,5 @@
-// One update in the feed: who, when, what they did (with a workout's proof)
+// One update in the feed: who, when, what they did (with a workout's proof
+// and caption)
 // or what they wrote, where it leaves their goals, a heart, and its latest
 // comments. Cards say "Today" or a date rather than a time, since some sources
 // only sync a few times a day.
@@ -17,7 +18,8 @@ import { ChevronIcon, CommentIcon, HeartIcon } from "../../ui/icons"
 import { Card, IntegrationIcon, Mono } from "../../ui/primitives"
 import { memberFill, onMemberFill } from "../competition/colors"
 import { CompetitionIcon } from "../competition/components/CompetitionIcon"
-import { showReportMenu } from "../moderation/report"
+import { showMenu } from "../../ui/menu"
+import { reportActions, showReportMenu } from "../moderation/report"
 import { openProfile } from "../profile/open"
 import {
     type DistanceUnit,
@@ -28,10 +30,11 @@ import {
     unitLabel
 } from "../dashboard/types"
 import { workoutLabel } from "../integration/components/WorkoutCard"
-import { openComments } from "./comments"
+import { openComments, photosLabel, reportCaption } from "./comments"
 import { CommentText, MentionText } from "./mentions"
 import { reportUpdate, showOthersStatusMenu, showStatusMenu } from "./status"
 import { StatusPhotos } from "./StatusPhotos"
+import { WorkoutCaption } from "./WorkoutCaption"
 import {
     AddProofPhoto,
     ProofFacts,
@@ -256,7 +259,22 @@ export function FeedCard({
         ? undefined
         : status
           ? () => showOthersStatusMenu(api, post.id, post.actor)
-          : () => showReportMenu(api, post.actor)
+          : workout?.caption
+            ? () =>
+                  showMenu(post.actor.username, [
+                      {
+                          label: "Report caption",
+                          destructive: true,
+                          run: () =>
+                              void reportCaption(
+                                  api,
+                                  post.id,
+                                  post.actor.username
+                              )
+                      },
+                      ...reportActions(api, post.actor)
+                  ])
+            : () => showReportMenu(api, post.actor)
     const manage =
         mine && status ? () => showStatusMenu(api, post.id) : undefined
     const hold = report ?? manage
@@ -402,6 +420,14 @@ export function FeedCard({
                         />
                     )
                 )}
+                {workout && (
+                    <WorkoutCaption
+                        postID={post.id}
+                        caption={workout.caption ?? null}
+                        username={post.actor.username}
+                        mine={mine}
+                    />
+                )}
                 {workout?.proof && (
                     <ProofFacts
                         proof={workout.proof}
@@ -497,6 +523,12 @@ export function FeedCard({
                                     {c.author.username}
                                 </Text>{" "}
                                 <CommentText comment={c} />
+                                {(c.photoIDs?.length ?? 0) > 0 && (
+                                    <Text className="text-ink-3">
+                                        {c.text ? " · " : ""}
+                                        {photosLabel(c.photoIDs!.length)}
+                                    </Text>
+                                )}
                             </Text>
                         ))}
                     </Pressable>

@@ -1,5 +1,5 @@
 // The moderation queue: reports people filed from the app about someone's
-// profile picture, username, bio, comments, photos or updates, and what a
+// profile picture, username, bio, comments, photos, captions or updates, and what a
 // moderator can do about each. Only
 // admins reach it, after a two-factor code; the server checks both too.
 
@@ -47,7 +47,8 @@ const RESOLUTION_LABEL: Record<ReportResolution, string> = {
     BIO_CLEARED: "Bio cleared",
     COMMENT_DELETED: "Comment deleted",
     PHOTO_REMOVED: "Photo removed",
-    POST_DELETED: "Update deleted"
+    POST_DELETED: "Update deleted",
+    CAPTION_REMOVED: "Caption removed"
 }
 
 const REASON_LABEL: Record<AdminReport["reason"], string> = {
@@ -56,7 +57,8 @@ const REASON_LABEL: Record<AdminReport["reason"], string> = {
     BIO: "Bio",
     COMMENT: "Comment",
     WORKOUT_PHOTO: "Workout photo",
-    POST: "Update"
+    POST: "Update",
+    CAPTION: "Workout caption"
 }
 
 /** What a report's take-down does, by what was reported. */
@@ -89,6 +91,11 @@ const TAKE_DOWN: Record<
         action: "DELETE_POST",
         label: "Delete update",
         noun: "update"
+    },
+    CAPTION: {
+        action: "REMOVE_CAPTION",
+        label: "Remove caption",
+        noun: "caption"
     }
 }
 
@@ -153,7 +160,7 @@ function KeptPicture({
 function groupReports(reports: AdminReport[]): AdminReport[][] {
     const groups = new Map<string, AdminReport[]>()
     for (const r of reports) {
-        // A photo or update report doesn't say which photo or update, so each
+        // A photo, caption or update report doesn't say which one, so each
         // stands alone; the server still closes every report about it together.
         const what =
             r.reason === "AVATAR"
@@ -161,8 +168,13 @@ function groupReports(reports: AdminReport[]): AdminReport[][] {
                 : r.reason === "BIO"
                   ? r.reportedBio
                   : r.reason === "COMMENT"
-                    ? r.reportedComment
-                    : r.reason === "WORKOUT_PHOTO" || r.reason === "POST"
+                    ? // Text alone can't tell apart comments that are only photos.
+                      r.reportedPhotoCount
+                        ? r.id
+                        : r.reportedComment
+                    : r.reason === "WORKOUT_PHOTO" ||
+                        r.reason === "POST" ||
+                        r.reason === "CAPTION"
                       ? r.id
                       : r.reportedUsername
         const key = `${r.reported.userID}:${r.reason}:${what}:${r.resolution ?? ""}`
@@ -194,6 +206,10 @@ function ReportCard({
 
     const isPicture =
         report.reason === "AVATAR" || report.reason === "WORKOUT_PHOTO"
+    const reportedText =
+        report.reason === "COMMENT"
+            ? report.reportedComment
+            : report.reportedPostText
     const takeDown = TAKE_DOWN[report.reason]
     const open = report.resolution == null
     const current = report.reported
@@ -242,6 +258,11 @@ function ReportCard({
         )
             return
         if (
+            action === "REMOVE_CAPTION" &&
+            !confirm(`Remove ${current.username}'s workout caption?`)
+        )
+            return
+        if (
             action === "DELETE_POST" &&
             !confirm(`Delete ${current.username}'s update, photos and all?`)
         )
@@ -276,11 +297,11 @@ function ReportCard({
             </div>
 
             <div className="flex flex-wrap items-start gap-6">
-                {report.reason === "POST" ? (
+                {report.reason === "POST" || report.reason === "COMMENT" ? (
                     <div className="flex max-w-[560px] flex-col gap-1.5">
-                        {report.reportedPostText ? (
+                        {reportedText ? (
                             <p className="m-0 whitespace-pre-wrap rounded-[10px] bg-bg-sunken px-4 py-3 text-[15px]">
-                                {report.reportedPostText}
+                                {reportedText}
                             </p>
                         ) : null}
                         {(report.reportedPhotoCount ?? 0) > 0 && (
@@ -292,7 +313,7 @@ function ReportCard({
                                             key={i}
                                             reportID={report.id}
                                             index={i}
-                                            what="photo on an update"
+                                            what={`photo on ${report.reason === "POST" ? "an update" : "a comment"}`}
                                         />
                                     )
                                 )}
@@ -312,12 +333,12 @@ function ReportCard({
                         />
                         <span className="eyebrow">As reported</span>
                     </div>
-                ) : report.reason === "BIO" || report.reason === "COMMENT" ? (
+                ) : report.reason === "BIO" || report.reason === "CAPTION" ? (
                     <div className="flex max-w-[420px] flex-col gap-1.5">
                         <p className="m-0 whitespace-pre-wrap rounded-[10px] bg-bg-sunken px-4 py-3 text-[15px]">
                             {report.reason === "BIO"
                                 ? report.reportedBio
-                                : report.reportedComment}
+                                : report.reportedPostText}
                         </p>
                         <span className="eyebrow">As reported</span>
                     </div>

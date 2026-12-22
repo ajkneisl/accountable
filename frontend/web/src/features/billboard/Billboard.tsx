@@ -26,7 +26,13 @@ function FullScreenLink({ to }: { to: string }) {
     )
 }
 
-const GOAL_GRID = "grid grid-cols-1 gap-[1.1em] sm:grid-cols-2 xl:grid-cols-3"
+/** As many columns as fit, a few goals widening to share the whole row. */
+const GOAL_GRID =
+    "grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-[1.1em]"
+
+/** Two columns, with an odd habit out taking the whole last row. */
+const HABIT_GRID =
+    "grid grid-cols-1 gap-[1.1em] lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2"
 
 /** Competition goals gathered by competition, in the order they arrive. */
 function byCompetition(
@@ -103,7 +109,7 @@ export default function Billboard() {
     const competitions = useLive("competitions", () => loadCompetitions(api))
 
     return (
-        <div className="acc mx-auto w-full max-w-[1440px] flex-1 px-6 pb-10 text-[14px] md:px-16">
+        <div className="acc mx-auto w-full max-w-[1760px] flex-1 px-6 pb-10 text-[14px] md:px-16">
             <header className="flex items-center justify-between py-6">
                 <LogoLink />
                 <div className="flex items-center gap-3 text-[13px]">
@@ -194,7 +200,7 @@ export default function Billboard() {
                 action={<FullScreenLink to="/billboard/habits" />}
             >
                 {(data) => (
-                    <div className="grid grid-cols-1 gap-[1.1em] lg:grid-cols-2">
+                    <div className={HABIT_GRID}>
                         {data.habits.map((habit) => (
                             <HabitCard
                                 key={habit.id}

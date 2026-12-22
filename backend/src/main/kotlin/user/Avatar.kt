@@ -235,7 +235,7 @@ fun Route.avatarRoutes() {
     // A workout's proof photo, by its own random ID: only those who can see the card learn it, and
     // a new photo gets a new ID, so it's cached for good too.
     get("/images/workouts/{id}") { call.respondImage(ImageKind.WORKOUT, immutable = true) }
-    // A written update's photo, the same way.
+    // A written update's or a comment's photo, the same way.
     get("/images/posts/{id}") { call.respondImage(ImageKind.POST, immutable = true) }
 }
 

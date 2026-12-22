@@ -5,11 +5,14 @@ import api.suspendTransaction
 import api.toEntity
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import org.jetbrains.exposed.sql.JoinType
 import org.jetbrains.exposed.sql.Op
 import org.jetbrains.exposed.sql.ReferenceOption
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNotNull
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
@@ -23,6 +26,9 @@ import user.displayColor
 /** Longest comment, in characters. */
 const val MAX_COMMENT = 280
 
+/** Most photos one comment can carry. */
+const val MAX_COMMENT_PHOTOS = 4
+
 /** How many of a card's latest comments come with it in the feed. */
 internal const val PREVIEW_COMMENTS = 2
 
@@ -34,7 +40,12 @@ object FeedComments : Table("feed_comments") {
     val id = uuid("id").clientDefault { UUID.randomUUID() }
     val postID = uuid("post_id").references(FeedPosts.id, onDelete = ReferenceOption.CASCADE)
     val authorID = uuid("author_id").references(Users.id, onDelete = ReferenceOption.CASCADE)
+
+    /** Empty if it's only photos. */
     val text = varchar("text", MAX_COMMENT)
+
+    /** Its photos' IDs under [user.ImageKind.POST], as a JSON list in order; null if none. */
+    val photoIDs = text("photo_ids").nullable()
     val createdAt = long("created_at")
 
     override val primaryKey = PrimaryKey(id)
@@ -71,7 +82,8 @@ object FeedCommentLikes : Table("feed_comment_likes") {
 /**
  * A comment as one viewer sees it. [canDelete] is whether they may delete it: it's theirs, or it's
  * on their card. [mentions] is who its `@username`s name, of those the viewer can see; anyone else
- * named in it is just text.
+ * named in it is just text. [text] is empty if it's only photos; [photoIDs] are under
+ * [user.ImageKind.POST], in the order they were added.
  */
 @Serializable
 data class FeedComment(
@@ -83,10 +95,14 @@ data class FeedComment(
     val mentions: List<FeedActor> = emptyList(),
     val likeCount: Long = 0,
     val likedByMe: Boolean = false,
+    val photoIDs: List<String> = emptyList(),
 )
 
-/** Request body for [POST /feed/{id}/comments]. */
-@Serializable data class AddCommentRequest(val text: String)
+/**
+ * What to comment, for [POST /feed/{id}/comments]: as the JSON body, or as the `comment` field of a
+ * multipart upload whose files are its photos.
+ */
+@Serializable data class AddCommentRequest(val text: String = "")
 
 /** A card and every comment on it that the viewer can see, oldest first. */
 @Serializable data class FeedCommentsResponse(val post: FeedPostView, val comments: List<FeedComment>)
@@ -111,11 +127,11 @@ internal fun mentionedHandles(text: String): List<String> =
 
 /**
  * [text] as it's stored: trimmed, with runs of blank lines kept to one. A 400 if nothing's left or
- * it's longer than [MAX_COMMENT].
+ * there are no photos to carry the comment instead, or it's longer than [MAX_COMMENT].
  */
-fun normalizeComment(text: String): String {
+fun normalizeComment(text: String, hasPhotos: Boolean = false): String {
     val tidy = tidyText(text)
-    if (tidy.isEmpty()) Error.text("write a comment first")
+    if (tidy.isEmpty() && !hasPhotos) Error.text("write a comment or add a photo first")
     if (tidy.length > MAX_COMMENT) Error.text("comments must be at most $MAX_COMMENT characters")
     return tidy
 }
@@ -128,6 +144,23 @@ internal fun tidyText(text: String): String =
         .joinToString("\n") { it.trimEnd() }
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
+
+/** The photos on a stored comment's [FeedComments.photoIDs]. */
+private fun commentPhotos(stored: String?): List<UUID> =
+    stored?.let { feedJson.decodeFromString<List<String>>(it) }.orEmpty().map(UUID::fromString)
+
+/** The photos on every comment on the cards matching [cards]. Call inside a transaction. */
+internal fun commentPhotosOn(cards: Op<Boolean>): List<UUID> =
+    FeedComments.join(FeedPosts, JoinType.INNER, FeedComments.postID, FeedPosts.id)
+        .select(FeedComments.photoIDs)
+        .where { cards and FeedComments.photoIDs.isNotNull() }
+        .flatMap { commentPhotos(it[FeedComments.photoIDs]) }
+
+/** The photos on every comment [authorID] wrote. Call inside a transaction. */
+internal fun commentPhotosBy(authorID: UUID): List<UUID> =
+    FeedComments.select(FeedComments.photoIDs)
+        .where { (FeedComments.authorID eq authorID) and FeedComments.photoIDs.isNotNull() }
+        .flatMap { commentPhotos(it[FeedComments.photoIDs]) }
 
 private fun User.asActor() = FeedActor(id.toString(), username, displayColor, avatarVersion)
 
@@ -207,6 +240,7 @@ internal fun commentsOn(
                     .sortedBy { mentionedHandles(row[FeedComments.text]).indexOf(it.username.lowercase()) },
             likeCount = likes[row[FeedComments.id]].orEmpty().size.toLong(),
             likedByMe = viewer in likes[row[FeedComments.id]].orEmpty(),
+            photoIDs = commentPhotos(row[FeedComments.photoIDs]).map { it.toString() },
         )
     }
 }
@@ -222,12 +256,19 @@ suspend fun commentsFor(viewer: UUID, postID: UUID): FeedCommentsResponse {
 }
 
 /**
- * Comment [text] on [postID] as [viewer], who must be able to see it. Each `@username` in it names
+ * Comment [text] and [photos] (as uploaded; each is checked and stored through [user.photoJpeg]) on
+ * [postID] as [viewer], who must be able to see it. Each `@username` in it names
  * someone [viewer] may mention there, up to [MAX_MENTIONS]; any other is left as text.
  */
-suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
+suspend fun addComment(
+    viewer: UUID,
+    postID: UUID,
+    text: String,
+    photos: List<ByteArray> = emptyList(),
+): AddedComment {
     val (actor, _) = requireVisible(viewer, postID)
-    val body = normalizeComment(text)
+    if (photos.size > MAX_COMMENT_PHOTOS) Error.text("at most $MAX_COMMENT_PHOTOS photos")
+    val body = normalizeComment(text, photos.isNotEmpty())
     val author = user.findUserByID(viewer) ?: Error.notFound("user")
     val handles = mentionedHandles(body)
     val mentioned =
@@ -238,27 +279,33 @@ suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
         }
     val id = UUID.randomUUID()
     val now = System.currentTimeMillis()
-    val earlier = suspendTransaction {
-        val earlier =
-            FeedComments.select(FeedComments.authorID)
-                .where { FeedComments.postID eq postID }
-                .map { it[FeedComments.authorID] }
-                .toSet()
-        FeedComments.insert {
-            it[FeedComments.id] = id
-            it[FeedComments.postID] = postID
-            it[FeedComments.authorID] = viewer
-            it[FeedComments.text] = body
-            it[FeedComments.createdAt] = now
-        }
-        for (person in mentioned) {
-            FeedCommentMentions.insert {
-                it[FeedCommentMentions.commentID] = id
-                it[FeedCommentMentions.userID] = person.id
+    val (earlier, photoIDs) =
+        withStoredPhotos(photos) { stored ->
+            val photoIDs = stored.map { it.toString() }
+            suspendTransaction {
+                val earlier =
+                    FeedComments.select(FeedComments.authorID)
+                        .where { FeedComments.postID eq postID }
+                        .map { it[FeedComments.authorID] }
+                        .toSet()
+                FeedComments.insert {
+                    it[FeedComments.id] = id
+                    it[FeedComments.postID] = postID
+                    it[FeedComments.authorID] = viewer
+                    it[FeedComments.text] = body
+                    it[FeedComments.photoIDs] =
+                        photoIDs.takeIf { ids -> ids.isNotEmpty() }?.let { ids -> feedJson.encodeToString(ids) }
+                    it[FeedComments.createdAt] = now
+                }
+                for (person in mentioned) {
+                    FeedCommentMentions.insert {
+                        it[FeedCommentMentions.commentID] = id
+                        it[FeedCommentMentions.userID] = person.id
+                    }
+                }
+                earlier to photoIDs
             }
         }
-        earlier
-    }
     return AddedComment(
         FeedComment(
             id.toString(),
@@ -267,6 +314,7 @@ suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
             now,
             canDelete = true,
             mentions = mentioned.map { it.asActor() },
+            photoIDs = photoIDs,
         ),
         actor,
         earlier - viewer,
@@ -274,25 +322,37 @@ suspend fun addComment(viewer: UUID, postID: UUID, text: String): AddedComment {
     )
 }
 
+/** Delete the comments matching [condition], with their photos. Returns how many there were. */
+private suspend fun deleteComments(condition: Op<Boolean>): Int {
+    val (deleted, photos) = suspendTransaction {
+        val photos =
+            FeedComments.select(FeedComments.photoIDs)
+                .where { condition }
+                .flatMap { commentPhotos(it[FeedComments.photoIDs]) }
+        FeedComments.deleteWhere { condition } to photos
+    }
+    deleteFeedPhotos(photos)
+    return deleted
+}
+
 /**
  * Delete [commentID] from [postID] as [viewer]: their own comment, or any on their own card. To
  * anyone else it doesn't exist.
  */
 suspend fun deleteComment(viewer: UUID, postID: UUID, commentID: UUID) {
-    val deleted = suspendTransaction {
-        val actor =
+    val actor =
+        suspendTransaction {
             FeedPosts.select(FeedPosts.actorID)
                 .where { FeedPosts.id eq postID }
                 .firstOrNull()
-                ?.get(FeedPosts.actorID) ?: return@suspendTransaction 0
-        FeedComments.deleteWhere {
-            it.run {
-                (FeedComments.id eq commentID) and
-                    (FeedComments.postID eq postID) and
-                    if (actor == viewer) Op.TRUE else (FeedComments.authorID eq viewer)
-            }
-        }
-    }
+                ?.get(FeedPosts.actorID)
+        } ?: Error.notFound("comment")
+    val deleted =
+        deleteComments(
+            (FeedComments.id eq commentID) and
+                (FeedComments.postID eq postID) and
+                if (actor == viewer) Op.TRUE else (FeedComments.authorID eq viewer)
+        )
     if (deleted == 0) Error.notFound("comment")
 }
 
@@ -312,13 +372,14 @@ private fun commentLikesOn(commentID: UUID, viewer: UUID): FeedLikeResponse {
 
 /**
  * The result of [likeComment]. [firstLike] is whether this person has never liked the comment
- * before; [authorID] and [text] are for the notification.
+ * before; [authorID], [text] and [photoCount] are for the notification.
  */
 data class CommentLikeResult(
     val likes: FeedLikeResponse,
     val firstLike: Boolean,
     val authorID: UUID,
     val text: String,
+    val photoCount: Int = 0,
 )
 
 /**
@@ -343,7 +404,13 @@ suspend fun likeComment(viewer: UUID, postID: UUID, commentID: UUID): CommentLik
                 it[FeedCommentLikes.createdAt] = System.currentTimeMillis()
             }
         }
-        CommentLikeResult(commentLikesOn(commentID, viewer), firstLike = updated == 0, ref.authorID, ref.text)
+        CommentLikeResult(
+            commentLikesOn(commentID, viewer),
+            firstLike = updated == 0,
+            ref.authorID,
+            ref.text,
+            ref.photoIDs.size,
+        )
     }
 }
 
@@ -361,7 +428,10 @@ suspend fun unlikeComment(viewer: UUID, postID: UUID, commentID: UUID): FeedLike
 }
 
 /** A comment as it is now, for reporting it. */
-data class CommentRef(val authorID: UUID, val text: String)
+data class CommentRef(val authorID: UUID, val text: String, val photoIDs: List<UUID> = emptyList())
+
+private fun ResultRow.toCommentRef() =
+    CommentRef(this[FeedComments.authorID], this[FeedComments.text], commentPhotos(this[FeedComments.photoIDs]))
 
 /** [commentID] on [postID] if [viewer] can see it; otherwise a 404, whether it exists or not. */
 suspend fun requireVisibleComment(viewer: UUID, postID: UUID, commentID: UUID): CommentRef {
@@ -371,7 +441,7 @@ suspend fun requireVisibleComment(viewer: UUID, postID: UUID, commentID: UUID): 
             FeedComments.selectAll()
                 .where { (FeedComments.id eq commentID) and (FeedComments.postID eq postID) }
                 .firstOrNull()
-                ?.let { CommentRef(it[FeedComments.authorID], it[FeedComments.text]) }
+                ?.toCommentRef()
         } ?: Error.notFound("comment")
     if (ref.authorID != actor && ref.authorID !in seenBy(viewer)) Error.notFound("comment")
     return ref
@@ -382,10 +452,8 @@ suspend fun findComment(commentID: UUID): CommentRef? = suspendTransaction {
     FeedComments.selectAll()
         .where { FeedComments.id eq commentID }
         .firstOrNull()
-        ?.let { CommentRef(it[FeedComments.authorID], it[FeedComments.text]) }
+        ?.toCommentRef()
 }
 
-/** Delete [commentID], for a moderator. Returns whether it was still there. */
-suspend fun removeComment(commentID: UUID): Boolean = suspendTransaction {
-    FeedComments.deleteWhere { it.run { FeedComments.id eq commentID } } > 0
-}
+/** Delete [commentID] and its photos, for a moderator. Returns whether it was still there. */
+suspend fun removeComment(commentID: UUID): Boolean = deleteComments(FeedComments.id eq commentID) > 0

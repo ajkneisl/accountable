@@ -1,20 +1,24 @@
 // Add workout sheet — logs a workout Apple Health didn't catch. It counts the same
 // as an imported one, and shows as manual on the feed and in the day's workouts.
-// It needs a photo as proof, which competitors see on its card.
+// It needs a photo as proof, which competitors see on its card, along with a
+// caption if there is one.
 
 import { useRef, useState } from "react"
 import { Image, Pressable, Text, TextInput, View } from "react-native"
-import { ApiError, logWorkout, useApi, type WorkoutType } from "@shared/index"
+import {
+    ApiError,
+    logWorkout,
+    MAX_CAPTION,
+    useApi,
+    type WorkoutType
+} from "@shared/index"
 import { useColors } from "../../../theme"
 import { Sheet, SheetField } from "../../../ui/Sheet"
 import { CameraIcon, CrossIcon } from "../../../ui/icons"
 import { showMenu } from "../../../ui/menu"
-import {
-    ChoiceButton,
-    ErrorList,
-    Spinner
-} from "../../../ui/primitives"
+import { ChoiceButton, ErrorList, Spinner } from "../../../ui/primitives"
 import { jpegUpload, pickProofPhoto } from "../../common/photo"
+import { CaptionInput } from "../../feed/WorkoutCaption"
 import { WorkoutTypePicker } from "./WorkoutTypePicker"
 
 const HOUR_MS = 60 * 60 * 1000
@@ -186,6 +190,7 @@ export function AddWorkoutSheet({
 }) {
     const api = useApi()
     const [photo, setPhoto] = useState<string | null>(null)
+    const [caption, setCaption] = useState("")
     const [type, setType] = useState<WorkoutType>("WEIGHTLIFTING")
     const [ago, setAgo] = useState(0)
     // Left blank rather than guessed: these feed into goals and what others see.
@@ -218,7 +223,8 @@ export function AddWorkoutSheet({
                     type,
                     durationMin: Number(mins),
                     calories: kcal === "" ? 0 : Number(kcal),
-                    happenedAt: Date.now() - ago
+                    happenedAt: Date.now() - ago,
+                    caption
                 },
                 jpegUpload(photo)
             )
@@ -250,6 +256,17 @@ export function AddWorkoutSheet({
                 onChange={setPhoto}
                 onError={(message) => setErrors([message])}
             />
+
+            <SheetField
+                label="Caption"
+                hint={
+                    caption.length >= MAX_CAPTION - 40
+                        ? `${MAX_CAPTION - caption.length} characters left`
+                        : undefined
+                }
+            >
+                <CaptionInput value={caption} onChangeText={setCaption} />
+            </SheetField>
 
             <SheetField label="Type">
                 <WorkoutTypePicker value={type} onChange={setType} />

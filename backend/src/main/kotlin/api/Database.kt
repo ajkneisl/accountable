@@ -135,6 +135,8 @@ fun initDb() {
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS distance_meters BIGINT")
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS device VARCHAR(64)")
         exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS source_app VARCHAR(64)")
+        exec("ALTER TABLE apple_fitness_workouts ADD COLUMN IF NOT EXISTS caption VARCHAR(280)")
+        exec("ALTER TABLE feed_comments ADD COLUMN IF NOT EXISTS photo_ids TEXT")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment_id UUID")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS comment VARCHAR(280)")
         exec("ALTER TABLE user_reports ADD COLUMN IF NOT EXISTS photo_id UUID")

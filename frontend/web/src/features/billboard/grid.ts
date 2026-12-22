@@ -59,6 +59,43 @@ export function buildGrid(
     )
 }
 
+/** Fit mode: gap as a fraction of the cell size. */
+export const GAP_RATIO = 0.2
+
+/** Fit mode: month label row height, in cells. */
+export const LABEL_RATIO = 1.4
+
+/** Weekday label column width, in cells: three mono characters and a little air. */
+export const DAY_RATIO = 1.8
+
+/** Most bands a heatmap is wrapped into; more than this stops reading as a year. */
+const MAX_BANDS = 4
+
+/**
+ * How to fit [weeks] into a [width] × [height] box with the largest cells: a
+ * year is a long thin strip, so in a box that isn't, it's wrapped like text into
+ * stacked bands of `cols` weeks. `cell` is the (fractional) cell size in px.
+ */
+export function fitBands(
+    weeks: number,
+    width: number,
+    height: number
+): { bands: number; cols: number; cell: number } {
+    let best = { bands: 1, cols: weeks, cell: 0 }
+    for (let bands = 1; bands <= MAX_BANDS; bands++) {
+        const cols = Math.ceil(weeks / bands)
+        const cell = Math.min(
+            width / (DAY_RATIO + cols + cols * GAP_RATIO),
+            height /
+                (bands * (LABEL_RATIO + 7 + 7 * GAP_RATIO) +
+                    (bands - 1) * GAP_RATIO)
+        )
+        // A further band has to earn its place.
+        if (cell > best.cell * 1.05) best = { bands, cols, cell }
+    }
+    return best
+}
+
 /** Short month name ("Jan") for a `yyyy-MM-dd` date. */
 export function monthLabel(date: string): string {
     return new Date(parse(date)).toLocaleDateString(undefined, {

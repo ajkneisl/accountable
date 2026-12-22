@@ -151,10 +151,24 @@ private val COMMENTS_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(commentsFor(call.userID(), call.postID()))
 }
 
-/** POST /api/feed/{id}/comments — comment on a card: { text }. */
+/**
+ * POST /api/feed/{id}/comments — comment on a card: { text } as JSON, or multipart with that as the
+ * `comment` field and up to [MAX_COMMENT_PHOTOS] photos as its files.
+ */
 private val COMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
+    val (req, photos) =
+        if (call.request.contentType().match(ContentType.MultiPart.FormData)) {
+            val upload = call.receiveUpload(maxFiles = MAX_COMMENT_PHOTOS)
+            val req =
+                upload.fields["comment"]
+                    ?.let { runCatching { statusJson.decodeFromString<AddCommentRequest>(it) }.getOrNull() }
+                    ?: Error.text("missing comment")
+            req to upload.files
+        } else {
+            call.receive<AddCommentRequest>() to emptyList()
+        }
     val userID = call.userID()
-    val added = addComment(userID, call.postID(), call.receive<AddCommentRequest>().text)
+    val added = addComment(userID, call.postID(), req.text, photos)
     notifyCommented(userID, added)
     call.respond(HttpStatusCode.Created, added.comment)
 }
@@ -200,8 +214,8 @@ private val PHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
         if (change == PhotoChange.MANUAL) Error.text(MANUAL_PHOTO)
         throw Error("That post does not exist.", 404)
     }
+    setWorkoutPostPhoto(userID, workoutID, photoID)
     Cache.invalidateUser(userID)
-    publishFeed(userID)
     call.respond(PostPhotoResponse(photoID.toString()))
 }
 
@@ -214,9 +228,23 @@ private val UNPHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
         PhotoChange.MANUAL -> Error.text(MANUAL_PHOTO)
         PhotoChange.MISSING -> throw Error("That post does not exist.", 404)
     }
+    setWorkoutPostPhoto(userID, workoutID, null)
     Cache.invalidateUser(userID)
-    publishFeed(userID)
     call.respond(HttpStatusCode.NoContent)
+}
+
+/** A workout card's caption: as sent, blank or null clears it; as returned, how it was stored. */
+@Serializable data class PostCaption(val caption: String?)
+
+/** PUT /api/feed/{id}/caption — write, change or clear the caption on your own workout's card: { caption }. */
+private val CAPTION_ROUTE: suspend RoutingContext.() -> Unit = {
+    val userID = call.userID()
+    val caption = normalizeCaption(call.receive<PostCaption>().caption)
+    if (!setWorkoutCaption(call.postID(), caption, owner = userID)) {
+        throw Error("That post does not exist.", 404)
+    }
+    Cache.invalidateUser(userID)
+    call.respond(PostCaption(caption))
 }
 
 /** DELETE /api/feed/{id}/comments/{commentID} — delete your comment, or one on your card. */
@@ -234,6 +262,14 @@ private fun quoted(text: String): String {
     return if (line.length > QUOTED_COMMENT) line.take(QUOTED_COMMENT - 1).trimEnd() + "…" else line
 }
 
+/** What a comment says in a notification: its [text], or how many photos it is without any. */
+private fun quotedComment(text: String, photoCount: Int): String =
+    when {
+        text.isNotEmpty() -> quoted(text)
+        photoCount == 1 -> "Photo"
+        else -> "$photoCount photos"
+    }
+
 /**
  * Tell everyone it mentions about a new comment, then the card's owner and everyone who commented
  * on it before, unless they've opted out. Someone mentioned hears only of the mention. A failed push
@@ -241,7 +277,7 @@ private fun quoted(text: String): String {
  */
 private fun RoutingContext.notifyCommented(authorID: UUID, added: AddedComment) {
     val author = added.comment.author.username
-    val body = quoted(added.comment.text)
+    val body = quotedComment(added.comment.text, added.comment.photoIDs.size)
     val owner = added.postActor
     call.application.launch {
         val ownerName = findUserByID(owner)?.username
@@ -284,7 +320,7 @@ private suspend fun notifyCommentLiked(likerID: UUID, like: CommentLikeResult) {
         val liker = findUserByID(likerID) ?: return@sendNow null
         Push(
             title = "${liker.username} liked your comment",
-            body = quoted(like.text),
+            body = quotedComment(like.text, like.photoCount),
             thread = "feed-likes",
             from = PushPerson(liker.id.toString(), avatarUrl(liker)),
         )
@@ -339,6 +375,7 @@ fun Route.feedRoutes() {
             delete("/{id}/comments/{commentID}/like", COMMENT_UNLIKE_ROUTE)
             put("/{id}/photo", PHOTO_ROUTE)
             delete("/{id}/photo", UNPHOTO_ROUTE)
+            put("/{id}/caption", CAPTION_ROUTE)
         }
     }
 }

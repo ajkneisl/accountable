@@ -2,8 +2,8 @@ package features.competition
 
 import api.Cache
 import api.Error
-import features.feed.deleteStatusPhotos
-import features.feed.statusPhotosIn
+import features.feed.deleteFeedPhotos
+import features.feed.feedPhotosIn
 import features.goals.GOAL_NAME_MAX
 import features.goals.GoalPeriod
 import features.goals.ReorderGoalsRequest
@@ -479,10 +479,10 @@ private val COMPETITION_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     val competition = call.competitionForOwner(userID)
     // Every member's competitions list changes, so invalidate each before the rows disappear.
     val members = membersOf(competition.id)
-    // Updates posted to it go with it, so their photos are read first.
-    val photos = statusPhotosIn(competition.id)
+    // Updates posted to it go with it, comments and all, so their photos are read first.
+    val photos = feedPhotosIn(competition.id)
     deleteCompetition(competition.id)
-    deleteStatusPhotos(photos)
+    deleteFeedPhotos(photos)
     members.forEach { Cache.invalidateUser(it.userID) }
     Cache.invalidateCompetition(competition.id)
     // The competition is gone either way; a picture left behind is only orphaned.

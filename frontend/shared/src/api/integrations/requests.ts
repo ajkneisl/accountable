@@ -198,7 +198,12 @@ export interface Workout {
     photoID?: string | null
     /** What a recorded workout carries as proof. */
     proof?: WorkoutProof | null
+    /** What its owner wrote about it; absent or null for nothing. */
+    caption?: string | null
 }
+
+/** Longest caption the server accepts on a workout, in characters. */
+export const MAX_CAPTION = 280
 
 export interface LogWorkoutRequest {
     type: WorkoutType
@@ -206,6 +211,8 @@ export interface LogWorkoutRequest {
     calories: number
     /** Ms epoch when the workout occurred. Defaults to now if omitted. */
     happenedAt?: number
+    /** Something to say about it, shown on its card; blank or omitted for none. */
+    caption?: string
 }
 
 /** GET /api/integrations/apple_fitness/workouts?date={ms} — workouts for that calendar day. */
