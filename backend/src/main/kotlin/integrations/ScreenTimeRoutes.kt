@@ -3,8 +3,8 @@ package integrations
 import api.Cache
 import api.Error
 import auth.JwtConfig
+import auth.userID
 import features.feed.publishFeed
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.application
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
@@ -14,7 +14,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.post
 import io.ktor.util.logging.KtorSimpleLogger
-import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import notifications.NotificationKind
@@ -23,14 +22,6 @@ import notifications.screenTimeUrgentFrom
 import notifications.sendNow
 
 private val log = KtorSimpleLogger("ScreenTimeRoutes")
-
-/** Most days accepted by a single import call, matching sleep's limit. */
-private const val MAX_IMPORT = 400
-
-/** A day can't hold more screen time than it has minutes. */
-private const val MINUTES_PER_DAY = 24L * 60
-
-private const val DAY_MS = MINUTES_PER_DAY * 60_000
 
 /** Request body for importing screen time from the iOS DeviceActivity monitor. */
 @Serializable data class ImportScreenTimeRequest(val days: List<ImportedScreenTimeDay>)
@@ -50,11 +41,7 @@ data class ImportScreenTimeResponse(val imported: Int, val urgentFromMinutes: Lo
 private val SCREEN_TIME_IMPORT_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val req = call.receive<ImportScreenTimeRequest>()
-    if (req.days.size > MAX_IMPORT) Error.text("at most $MAX_IMPORT days per import")
-    req.days.forEach {
-        if (it.minutes !in 0..MINUTES_PER_DAY) Error.text("minutes must be between 0 and 1440")
-        if (it.day > System.currentTimeMillis() + DAY_MS) Error.text("day must not be in the future")
-    }
+    validateDailyTotals(req.days, "minutes", MINUTES_PER_DAY, { it.minutes }, { it.day })
     val imported = importScreenTime(userID, req.days)
     val now = System.currentTimeMillis()
     if (imported > 0) {
@@ -95,9 +82,6 @@ private val SCREEN_TIME_TOKEN_ROUTE: suspend RoutingContext.() -> Unit = {
         )
     )
 }
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 /** Mounted under /api/integrations alongside [appleStepsRoutes]. */
 fun Route.screenTimeRoutes() {

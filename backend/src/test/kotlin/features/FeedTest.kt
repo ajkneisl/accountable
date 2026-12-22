@@ -13,6 +13,7 @@ import features.competition.createCompetition
 import features.competition.joinCompetition
 import features.competition.leaveCompetition
 import features.competition.upsertCompetitionGoal
+import features.feed.feedPhotosOf
 import features.feed.setWorkoutCaption
 import features.feed.ChessDetail
 import features.feed.DistanceDetail
@@ -1147,6 +1148,44 @@ class FeedTest {
         val reportID = transaction { UserReports.selectAll().single()[UserReports.id] }
         resolveReport(reportID, viewerID, ReportAction.REMOVE_PHOTO)
         assertNull(shown())
+    }
+
+    @Test
+    fun `a comment is only pushed to earlier commenters who can see it`() = runBlocking {
+        val (actor, viewer) = pair()
+        val outsider = newUser()
+        val elsewhere = createCompetition(actor, "Elsewhere").id
+        joinCompetition(outsider, elsewhere)
+        upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+        Thread.sleep(5)
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+
+        addComment(viewer, postID, "hi")
+        // They don't share a competition, so neither can see what the other wrote.
+        assertTrue(addComment(outsider, postID, "hello").earlierAuthors.isEmpty())
+        assertEquals(setOf(viewer, outsider), addComment(actor, postID, "thanks").earlierAuthors)
+
+        // Having left, they can't see the card any more.
+        leaveCompetition(outsider, elsewhere)
+        assertEquals(setOf(viewer), addComment(actor, postID, "bye").earlierAuthors)
+    }
+
+    @Test
+    fun `deleting an account lists the photos in the competitions it owns`() = runBlocking {
+        val owner = newUser()
+        val member = newUser()
+        val competition = createCompetition(owner, "Theirs").id
+        joinCompetition(member, competition)
+        val post = postStatus(member, "look", competition, listOf(png()))
+        addComment(member, UUID.fromString(post.id), "again", listOf(png()))
+        val elsewhere = postStatus(member, "my own feed", null, listOf(png()))
+
+        val photos = feedPhotosOf(owner).map { it.toString() }
+        assertEquals(2, photos.size)
+        assertTrue((post.detail as StatusDetail).photoIDs.single() in photos)
+        assertTrue((elsewhere.detail as StatusDetail).photoIDs.single() !in photos)
     }
 
     private suspend fun HttpClient.putPhoto(token: String, postID: String) =

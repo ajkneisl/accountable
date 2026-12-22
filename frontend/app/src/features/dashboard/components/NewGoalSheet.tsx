@@ -8,12 +8,12 @@ import { useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
 import {
-    ApiError,
     createGoal,
+    errorMessages,
     EVERY_DAY,
     type GoalPeriod,
-    type WorkoutType,
-    useApi
+    useApi,
+    type WorkoutType
 } from "@shared/index"
 import { Sheet, SheetField } from "../../../ui/Sheet"
 import {
@@ -246,9 +246,7 @@ export function GoalSheet({
                 ...(showDays ? { requiredDays } : {})
             })
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }

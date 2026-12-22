@@ -7,10 +7,10 @@ import { useState } from "react"
 import { Text } from "react-native"
 import { useAtomValue, useSetAtom } from "jotai"
 import {
-    ApiError,
     changeEmail,
     changePassword,
     deleteAccount,
+    errorMessages,
     getSelf,
     type HabitColor,
     type IdentityProof,
@@ -30,12 +30,6 @@ import {
 import { Sheet, SheetField } from "../../ui/Sheet"
 import { ErrorList, Input, PasswordInput } from "../../ui/primitives"
 
-function messages(err: unknown): string[] {
-    if (err instanceof ApiError) return err.messages
-    if (err instanceof Error) return [err.message]
-    return ["Something went wrong"]
-}
-
 /** Runs [action] with busy and error state for a sheet's submit button. */
 function useSubmit(action: () => Promise<void>) {
     const [busy, setBusy] = useState(false)
@@ -47,7 +41,7 @@ function useSubmit(action: () => Promise<void>) {
         try {
             await action()
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

@@ -1,8 +1,10 @@
 package features.moderation
 
 import api.Error
+import api.toUUIDOrNull
 import auth.JwtConfig
 import auth.Mfa
+import auth.userID
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -36,7 +38,7 @@ private fun ApplicationCall.requireAdmin(): UUID {
     if (principal.payload.getClaim(JwtConfig.SCOPE_CLAIM).asString() != null) {
         Error.forbidden("admins only")
     }
-    val id = principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val id = userID()
     val user = findUserByID(id)
     if (user?.isAdmin != true) Error.forbidden("admins only")
     if (user.totpEnabledAt == null) Error.forbidden("set up two-factor authentication first")
@@ -46,7 +48,7 @@ private fun ApplicationCall.requireAdmin(): UUID {
 
 /** The UUID in path parameter [name], or a not-found for [item]. */
 private fun ApplicationCall.uuidParam(name: String, item: String): UUID =
-    parameters[name]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    parameters[name]?.toUUIDOrNull()
         ?: Error.notFound(item)
 
 fun Route.adminRoutes() {

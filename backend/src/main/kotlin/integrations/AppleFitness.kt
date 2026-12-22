@@ -239,6 +239,13 @@ object AppleFitness : Integration<AppleFitness.AppleFitnessData> {
         }
     }
 
+    override fun dataOf(row: ResultRow) =
+        AppleFitnessData(
+            date = row[AppleFitnessTable.date],
+            calories = row[AppleFitnessTable.calories],
+            workouts = row[AppleFitnessTable.workouts],
+        )
+
     override suspend fun refresh(userID: UUID, date: Long): IntegrationRecord<AppleFitnessData> {
         val data = pullData(userID, date)
         val now = System.currentTimeMillis()
@@ -253,46 +260,6 @@ object AppleFitness : Integration<AppleFitness.AppleFitnessData> {
         }
         return IntegrationRecord(data, now)
     }
-
-    override suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<AppleFitnessData>? {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return suspendTransaction {
-            AppleFitnessTable.selectAll()
-                .where {
-                    (AppleFitnessTable.userID eq userID) and
-                        (AppleFitnessTable.date eq dayStart)
-                }
-                .limit(1)
-                .firstOrNull()
-                ?.let {
-                    IntegrationRecord(
-                        data =
-                            AppleFitnessData(
-                                date = it[AppleFitnessTable.date],
-                                calories = it[AppleFitnessTable.calories],
-                                workouts = it[AppleFitnessTable.workouts],
-                            ),
-                        fetchedAt = it[AppleFitnessTable.fetchedAt],
-                    )
-                }
-        }
-    }
-
-    override suspend fun history(userID: UUID, since: Long): List<AppleFitnessData> =
-        suspendTransaction {
-            AppleFitnessTable.selectAll()
-                .where {
-                    (AppleFitnessTable.userID eq userID) and (AppleFitnessTable.date greaterEq since)
-                }
-                .orderBy(AppleFitnessTable.date, SortOrder.DESC)
-                .map {
-                    AppleFitnessData(
-                        date = it[AppleFitnessTable.date],
-                        calories = it[AppleFitnessTable.calories],
-                        workouts = it[AppleFitnessTable.workouts],
-                    )
-                }
-        }
 
     @Serializable
     @SerialName("apple_fitness")

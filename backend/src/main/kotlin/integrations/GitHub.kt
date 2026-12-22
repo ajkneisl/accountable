@@ -30,9 +30,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.upsert
 import org.slf4j.LoggerFactory
 import user.zoneOf
@@ -156,6 +155,9 @@ object GitHub : Integration<GitHub.GitHubData> {
             ?.get(GitHubTable.privateCommits) ?: 0
     }
 
+    override fun dataOf(row: ResultRow) =
+        GitHubData(date = row[GitHubTable.date], commits = row[GitHubTable.commits])
+
     override suspend fun refresh(userID: UUID, date: Long): IntegrationRecord<GitHubData> {
         val (data, repos, private) = search(userID, date)
         val now = System.currentTimeMillis()
@@ -193,33 +195,6 @@ object GitHub : Integration<GitHub.GitHubData> {
     private data class GraphQLUser(val contributionsCollection: ContributionsCollection? = null)
 
     @Serializable private data class ContributionsCollection(val restrictedContributionsCount: Long = 0)
-
-    override suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<GitHubData>? {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return suspendTransaction {
-            GitHubTable.selectAll()
-                .where { (GitHubTable.userID eq userID) and (GitHubTable.date eq dayStart) }
-                .limit(1)
-                .firstOrNull()
-                ?.let {
-                    IntegrationRecord(
-                        data =
-                            GitHubData(
-                                date = it[GitHubTable.date],
-                                commits = it[GitHubTable.commits],
-                            ),
-                        fetchedAt = it[GitHubTable.fetchedAt],
-                    )
-                }
-        }
-    }
-
-    override suspend fun history(userID: UUID, since: Long): List<GitHubData> = suspendTransaction {
-        GitHubTable.selectAll()
-            .where { (GitHubTable.userID eq userID) and (GitHubTable.date greaterEq since) }
-            .orderBy(GitHubTable.date, SortOrder.DESC)
-            .map { GitHubData(date = it[GitHubTable.date], commits = it[GitHubTable.commits]) }
-    }
 
     @Serializable
     private data class SearchCommitsResponse(

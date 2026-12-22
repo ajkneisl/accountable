@@ -11,6 +11,9 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.upsert
 import user.Users
 
+/** Longest upstream account identifier kept. */
+const val MAX_EXTERNAL_ID = 128
+
 /**
  * Which integrations each user has enabled, plus the upstream account identifier for each.
  * One row per (user, integration); a user can have at most one connected account per provider.
@@ -22,7 +25,7 @@ object UserIntegrations : Table("user_integrations") {
     val integration = varchar("integration", 32)
 
     /** Provider-side account identifier (e.g. GitHub username, LeetCode username). */
-    val externalID = varchar("external_id", 128)
+    val externalID = varchar("external_id", MAX_EXTERNAL_ID)
 
     override val primaryKey = PrimaryKey(userID, integration)
 }

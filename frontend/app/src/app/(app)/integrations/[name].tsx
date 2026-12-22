@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState } from "react"
 import { Text, View } from "react-native"
 import { Redirect, useLocalSearchParams } from "expo-router"
 import {
-    ApiError,
     disableIntegration,
     enableIntegration,
+    errorMessage,
     getIntegration,
     getIntegrationHistory,
     type IntegrationHistoryDay,
@@ -63,12 +63,6 @@ const DAY_FMT = new Intl.DateTimeFormat(undefined, {
     timeZone: "UTC"
 })
 
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
-}
-
 /** Connect / disconnect controls for sources linked by username. */
 function ConfigCard({
     name,
@@ -98,7 +92,7 @@ function ConfigCard({
             setDraft("")
             onChanged()
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setBusy(false)
         }
@@ -111,7 +105,7 @@ function ConfigCard({
             await disableIntegration(api, name)
             onChanged()
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setBusy(false)
         }

@@ -23,9 +23,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.upsert
 import user.zoneOf
 
@@ -58,7 +59,7 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
 
     override suspend fun pullData(userID: UUID, date: Long): LeetCodeData {
         val target = startOfDay(date, zoneOf(userID))
-        return pullRecentByDay(userID)[target]?.data
+        return pullRecent(userID).days[target]?.data
             ?: LeetCodeData(date = target, easy = 0, medium = 0, hard = 0)
     }
 
@@ -69,7 +70,7 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
      * one — so callers can backfill several days from one request. Days with no accepted submission
      * are simply absent from the map.
      */
-    private suspend fun pullRecentByDay(userID: UUID): Map<Long, RecentDay> {
+    private suspend fun pullRecent(userID: UUID): RecentWindow {
         val externalID = externalIDFor(userID, name)
         val zone = zoneOf(userID)
 
@@ -110,21 +111,41 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
                 .add(LeetCodeSolve(sub.title ?: sub.titleSlug, difficulty))
         }
 
-        return (easy.keys + medium.keys + hard.keys).associateWith { day ->
-            RecentDay(
-                LeetCodeData(
-                    date = day,
-                    easy = easy[day] ?: 0L,
-                    medium = medium[day] ?: 0L,
-                    hard = hard[day] ?: 0L,
-                ),
-                solves[day].orEmpty(),
-            )
-        }
+        val days =
+            (easy.keys + medium.keys + hard.keys).associateWith { day ->
+                RecentDay(
+                    LeetCodeData(
+                        date = day,
+                        easy = easy[day] ?: 0L,
+                        medium = medium[day] ?: 0L,
+                        hard = hard[day] ?: 0L,
+                    ),
+                    solves[day].orEmpty(),
+                )
+            }
+        val submissions = recent.data.recentAcSubmissionList
+        val partialDay =
+            if (submissions.size < RECENT_LIMIT) null
+            else startOfDay(submissions.minOf { it.timestamp.toLong() } * 1000, zone)
+        return RecentWindow(days, partialDay)
     }
+
+    /**
+     * The recent submissions by day. When the window is full, more of its oldest day may have
+     * scrolled out of it: that's [partialDay], whose counts can be short.
+     */
+    private data class RecentWindow(val days: Map<Long, RecentDay>, val partialDay: Long?)
 
     /** One day of the recent window: its counts, and the problems behind them. */
     private data class RecentDay(val data: LeetCodeData, val solves: List<LeetCodeSolve>)
+
+    override fun dataOf(row: ResultRow) =
+        LeetCodeData(
+            date = row[LeetCodeTable.date],
+            easy = row[LeetCodeTable.easy],
+            medium = row[LeetCodeTable.medium],
+            hard = row[LeetCodeTable.hard],
+        )
 
     /**
      * Pull and upsert. Backfills every recent day in the same pass — the read routes only ever
@@ -133,16 +154,28 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
      */
     override suspend fun refresh(userID: UUID, date: Long): IntegrationRecord<LeetCodeData> {
         val target = startOfDay(date, zoneOf(userID))
-        val byDay = pullRecentByDay(userID)
+        val (byDay, partialDay) = pullRecent(userID)
         val targetDay =
             byDay[target]
                 ?: RecentDay(LeetCodeData(date = target, easy = 0, medium = 0, hard = 0), emptyList())
         val now = System.currentTimeMillis()
-        suspendTransaction {
+        val current = suspendTransaction {
+            var current = targetDay.data
             // Always (re)write the target day, even when empty, plus every other recent day with
-            // solves. Days that have scrolled out of the recent window are left untouched.
+            // solves. Days that have scrolled out of the recent window are left untouched, and one
+            // that's partly out keeps what it had if that was more.
             (byDay.values + targetDay).distinctBy { it.data.date }.forEach { day ->
                 val record = day.data
+                val stored = if (record.date == partialDay) storedDay(userID, record.date) else null
+                if (stored != null && stored.solved > record.solved) {
+                    LeetCodeTable.update({
+                        (LeetCodeTable.userID eq userID) and (LeetCodeTable.date eq record.date)
+                    }) {
+                        it[LeetCodeTable.fetchedAt] = now
+                    }
+                    if (record.date == target) current = stored
+                    return@forEach
+                }
                 LeetCodeTable.upsert {
                     it[LeetCodeTable.userID] = userID
                     it[LeetCodeTable.date] = record.date
@@ -153,45 +186,17 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
                     it[LeetCodeTable.fetchedAt] = now
                 }
             }
+            current
         }
-        return IntegrationRecord(targetDay.data, now)
+        return IntegrationRecord(current, now)
     }
 
-    override suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<LeetCodeData>? {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return suspendTransaction {
-            LeetCodeTable.selectAll()
-                .where { (LeetCodeTable.userID eq userID) and (LeetCodeTable.date eq dayStart) }
-                .limit(1)
-                .firstOrNull()
-                ?.let {
-                    IntegrationRecord(
-                        data =
-                            LeetCodeData(
-                                date = it[LeetCodeTable.date],
-                                easy = it[LeetCodeTable.easy],
-                                medium = it[LeetCodeTable.medium],
-                                hard = it[LeetCodeTable.hard],
-                            ),
-                        fetchedAt = it[LeetCodeTable.fetchedAt],
-                    )
-                }
-        }
-    }
-
-    override suspend fun history(userID: UUID, since: Long): List<LeetCodeData> = suspendTransaction {
+    /** [userID]'s stored counts for the day starting [dayStart]. Call inside a transaction. */
+    private fun storedDay(userID: UUID, dayStart: Long): LeetCodeData? =
         LeetCodeTable.selectAll()
-            .where { (LeetCodeTable.userID eq userID) and (LeetCodeTable.date greaterEq since) }
-            .orderBy(LeetCodeTable.date, SortOrder.DESC)
-            .map {
-                LeetCodeData(
-                    date = it[LeetCodeTable.date],
-                    easy = it[LeetCodeTable.easy],
-                    medium = it[LeetCodeTable.medium],
-                    hard = it[LeetCodeTable.hard],
-                )
-            }
-    }
+            .where { (LeetCodeTable.userID eq userID) and (LeetCodeTable.date eq dayStart) }
+            .firstOrNull()
+            ?.let(::dataOf)
 
     private suspend fun questionDifficulty(titleSlug: String): String? {
         val resp: QuestionResponse =
@@ -259,5 +264,9 @@ object LeetCode : Integration<LeetCode.LeetCodeData> {
         val easy: Long,
         val medium: Long,
         val hard: Long,
-    ) : IntegrationData()
+    ) : IntegrationData() {
+        /** Problems of any difficulty. */
+        internal val solved: Long
+            get() = easy + medium + hard
+    }
 }

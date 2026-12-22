@@ -11,6 +11,7 @@ import features.goals.GoalPeriod
 import features.goals.GoalRevisions
 import features.goals.Goals
 import features.goals.MS_PER_DAY
+import features.goals.createGoal
 import features.goals.upsertGoal
 import features.habits.HabitCheckins
 import features.habits.HabitColor
@@ -146,6 +147,19 @@ class NotificationTest {
             it[date] = today + offset * MS_PER_DAY
             it[AppleStepsTable.steps] = steps
         }
+    }
+
+    @Test
+    fun `each step goal gets its own nudge`() = runBlocking {
+        val user = newUser()
+        createGoal(user, "apple_steps", "steps", GoalPeriod.DAILY, 5_000)
+        createGoal(user, "apple_steps", "steps", GoalPeriod.DAILY, 10_000)
+
+        seedSteps(user, 0, 4_500)
+        assertTrue("5,000" in stepsClose(user, now)!!.body)
+        assertNull(stepsClose(user, now))
+        seedSteps(user, 0, 9_000)
+        assertTrue("10,000" in stepsClose(user, now)!!.body)
     }
 
     @Test

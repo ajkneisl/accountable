@@ -2,14 +2,15 @@ package features.habits
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import features.goals.EVERY_DAY
 import features.goals.dayMask
 import features.goals.daysIn
+import features.goals.validateDays
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -109,7 +110,7 @@ private val HABIT_CREATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val req = call.receive<CreateHabitRequest>()
     val name = habitName(req.name)
-    validateRequiredDays(req.requiredDays)
+    req.requiredDays?.let(::validateDays)
     if (habitsFor(userID).size >= MAX_HABITS) Error.text("you can track at most $MAX_HABITS habits")
 
     createHabit(userID, name, req.color, req.requiredDays?.let(::dayMask) ?: EVERY_DAY)
@@ -127,7 +128,7 @@ private val HABIT_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     if (req.name == null && req.color == null && req.requiredDays == null) {
         Error.text("nothing to update")
     }
-    validateRequiredDays(req.requiredDays)
+    req.requiredDays?.let(::validateDays)
 
     val updated =
         updateHabit(
@@ -210,13 +211,6 @@ private fun habitName(raw: String): String {
     return name
 }
 
-/** 400 unless [days] is absent, or a non-empty set of weekdays. */
-private fun validateRequiredDays(days: List<Int>?) {
-    if (days == null) return
-    if (days.isEmpty()) Error.text("pick at least one day")
-    if (days.any { it !in 0..6 }) Error.text("days must be between 0 (Monday) and 6 (Sunday)")
-}
-
 /** Today's date in [userID]'s timezone. */
 private fun todayFor(userID: UUID): LocalDate =
     Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zoneOf(userID)).toLocalDate()
@@ -226,11 +220,8 @@ private fun ApplicationCall.days(): Int =
         ?: DEFAULT_HABIT_DAYS
 
 private fun ApplicationCall.habitID(): UUID =
-    parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    parameters["id"]?.toUUIDOrNull()
         ?: Error.text("invalid habit id")
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 fun Route.habitRoutes() {
     authenticate("jwt") {

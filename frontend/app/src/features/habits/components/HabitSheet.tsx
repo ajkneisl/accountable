@@ -5,7 +5,7 @@
 
 import { useState } from "react"
 import {
-    ApiError,
+    errorMessages,
     EVERY_DAY,
     type Habit,
     type HabitColor
@@ -18,12 +18,6 @@ import { ColorPicker } from "./ColorPicker"
 
 /** Mirrors HABIT_NAME_MAX on the backend. */
 const NAME_MAX = 40
-
-function messages(err: unknown): string[] {
-    if (err instanceof ApiError) return err.messages
-    if (err instanceof Error) return [err.message]
-    return ["Something went wrong"]
-}
 
 export function HabitSheet({
     habit,
@@ -62,7 +56,7 @@ export function HabitSheet({
             await onSave(trimmed, color, requiredDays)
             onClose()
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }
@@ -82,7 +76,7 @@ export function HabitSheet({
             await onDelete()
             onClose()
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
             setDeleting(false)
         }
     }

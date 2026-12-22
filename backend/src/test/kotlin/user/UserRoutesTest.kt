@@ -1,5 +1,17 @@
 package com.accountable.user
 
+import io.ktor.server.routing.routing
+import io.ktor.server.routing.get
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.MockEngine
+import integrations.LeetCodeTable
+import integrations.LeetCode
+import integrations.api.enableIntegration
+import integrations.api.UserIntegrations
+import features.competition.joinCompetition
+import features.competition.createCompetition
+import features.competition.CompetitionMembers
+import features.competition.Competitions
 import auth.UserIdentities
 import auth.LoginRequest
 import auth.RefreshRequest
@@ -56,7 +68,10 @@ class UserRoutesTest {
             password = "",
         )
         transaction {
-            SchemaUtils.create(Users, RefreshTokens, UserIdentities)
+            SchemaUtils.create(Users, RefreshTokens, UserIdentities, UserIntegrations, Competitions, CompetitionMembers)
+            CompetitionMembers.deleteAll()
+            Competitions.deleteAll()
+            UserIntegrations.deleteAll()
             RefreshTokens.deleteAll()
             Users.deleteAll()
         }
@@ -111,9 +126,12 @@ class UserRoutesTest {
     }
 
     @Test
-    fun `GET user by name returns public profile without email`() = userTest { client ->
+    fun `GET user by name returns someone you share a competition with, without email`() = userTest { client ->
         client.register("target", email = "target@example.com")
         val viewer = client.register("viewer")
+        val competition = createCompetition(findUserByUsername("target")!!.id, "Together")
+        joinCompetition(findUserByUsername("viewer")!!.id, competition.id)
+
         val res = client.get("/api/user/target") { bearerAuth(viewer.accessToken) }
         assertEquals(HttpStatusCode.OK, res.status)
         val body: UserResponse = res.body()
@@ -122,14 +140,18 @@ class UserRoutesTest {
         assertTrue(body.createdAt > 0)
         assertTrue(!res.bodyAsText().contains("email"))
         assertTrue(!res.bodyAsText().contains("target@example.com"))
+        assertEquals(HttpStatusCode.OK, client.get("/api/user/viewer") { bearerAuth(viewer.accessToken) }.status)
     }
 
     @Test
-    fun `GET user by name returns 401 for unknown name`() = userTest { client ->
-        val tokens = client.register("viewer")
-        val res = client.get("/api/user/nobody") { bearerAuth(tokens.accessToken) }
-        assertEquals(HttpStatusCode.Unauthorized, res.status)
-        assertTrue(res.bodyAsText().contains("user not found"))
+    fun `GET user by name can't tell a stranger from nobody`() = userTest { client ->
+        client.register("target")
+        val viewer = client.register("viewer")
+        val stranger = client.get("/api/user/target") { bearerAuth(viewer.accessToken) }
+        val nobody = client.get("/api/user/nobody") { bearerAuth(viewer.accessToken) }
+        assertEquals(HttpStatusCode.BadRequest, stranger.status)
+        assertEquals(nobody.status, stranger.status)
+        assertEquals(nobody.bodyAsText(), stranger.bodyAsText())
     }
 
     @Test
@@ -221,6 +243,97 @@ class UserRoutesTest {
             }
         assertEquals(HttpStatusCode.BadRequest, res.status)
         assertTrue(res.bodyAsText().contains("email is already taken"))
+    }
+
+    @Test
+    fun `PUT email ignores capitals when checking it's free`() = userTest { client ->
+        client.register("lena", email = "Lena@example.com")
+        val tokens = client.register("milo", email = "milo@example.com")
+        suspend fun change(email: String) =
+            client.put("/api/user/email") {
+                bearerAuth(tokens.accessToken)
+                contentType(ContentType.Application.Json)
+                setBody(ChangeEmailRequest("hunter2pass", email))
+            }
+        assertEquals(HttpStatusCode.BadRequest, change("lena@EXAMPLE.com").status)
+        // Recapitalizing your own isn't taking someone else's.
+        assertEquals(HttpStatusCode.NoContent, change("Milo@example.com").status)
+    }
+
+    @Test
+    fun `an unexpected error doesn't say what went wrong`() = testApplication {
+        application {
+            configureModule()
+            routing {
+                get("/api/test/state") { error("secret detail") }
+                // Failing to read our own data isn't the request's fault.
+                get("/api/test/stored") { Json.decodeFromString<UserResponse>("secret detail") }
+            }
+        }
+        for (path in listOf("state", "stored")) {
+            val res = client.get("/api/test/$path")
+            assertEquals(HttpStatusCode.InternalServerError, res.status, path)
+            assertTrue("secret" !in res.bodyAsText())
+            assertTrue("Something went wrong on our end" in res.bodyAsText())
+        }
+    }
+
+    @Test
+    fun `an upstream failure doesn't say what went wrong`() = userTest { client ->
+        val tokens = client.register("omar")
+        suspend fun refresh() =
+            client.get("/api/integrations/leetcode?date=${System.currentTimeMillis()}") {
+                bearerAuth(tokens.accessToken)
+            }
+        transaction { SchemaUtils.create(LeetCodeTable) }
+        val original = LeetCode.client
+        LeetCode.client = HttpClient(MockEngine { respond("secret detail") })
+        try {
+            val unlinked = refresh()
+            assertEquals(HttpStatusCode.BadRequest, unlinked.status)
+            assertTrue("Connect this integration first" in unlinked.bodyAsText())
+
+            enableIntegration(findUserByUsername("omar")!!.id, "leetcode", "omar")
+            val failed = refresh()
+            assertEquals(HttpStatusCode.BadGateway, failed.status)
+            assertTrue("Couldn't refresh" in failed.bodyAsText())
+        } finally {
+            LeetCode.client = original
+        }
+    }
+
+    @Test
+    fun `a missing or wrong kind of body is the request's fault`() = userTest { client ->
+        val tokens = client.register("pia")
+        val missing = client.put("/api/user/email") { bearerAuth(tokens.accessToken) }
+        assertEquals(HttpStatusCode.UnsupportedMediaType, missing.status, "missing")
+        val text =
+            client.put("/api/user/email") {
+                bearerAuth(tokens.accessToken)
+                contentType(ContentType.Text.Plain)
+                setBody("hello")
+            }
+        assertEquals(HttpStatusCode.UnsupportedMediaType, text.status, "text")
+        val notMultipart =
+            client.put("/api/user/avatar") {
+                bearerAuth(tokens.accessToken)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+        assertEquals(HttpStatusCode.BadRequest, notMultipart.status, "notMultipart")
+    }
+
+    @Test
+    fun `a malformed body is a 400`() = userTest { client ->
+        val tokens = client.register("nora")
+        val res =
+            client.put("/api/user/email") {
+                bearerAuth(tokens.accessToken)
+                contentType(ContentType.Application.Json)
+                setBody("{")
+            }
+        assertEquals(HttpStatusCode.BadRequest, res.status)
+        assertTrue(res.bodyAsText().contains("issue with your request body"))
     }
 
     @Test

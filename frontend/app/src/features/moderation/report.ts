@@ -6,8 +6,8 @@
 
 import { Alert } from "react-native"
 import {
-    ApiError,
     type ApiConfig,
+    errorMessage,
     type ReportReason,
     reportUser
 } from "@shared/index"
@@ -84,9 +84,7 @@ async function report(
     } catch (err) {
         Alert.alert(
             "Couldn't send the report",
-            err instanceof ApiError
-                ? err.messages.join(", ")
-                : "Check your connection and try again."
+            errorMessage(err)
         )
     }
 }

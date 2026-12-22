@@ -166,7 +166,9 @@ async function refreshSession(rejectedToken: string | null): Promise<boolean> {
             await tokenStore.set(await refresh(apiConfig, stored))
             return true
         } catch (err) {
-            if (err instanceof ApiError) await endSession()
+            // Only a 401 is a rejection: a 502 while the server restarts isn't.
+            if (err instanceof ApiError && err.status === 401)
+                await endSession()
             return false
         }
     })().finally(() => {

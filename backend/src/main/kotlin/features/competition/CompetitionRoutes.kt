@@ -2,6 +2,8 @@ package features.competition
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import features.feed.deleteFeedPhotos
 import features.feed.feedPhotosIn
 import features.goals.GOAL_NAME_MAX
@@ -24,8 +26,6 @@ import features.habits.HabitColor
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -534,7 +534,7 @@ private val COMPETITION_UPDATE_ROUTE: suspend RoutingContext.() -> Unit = {
     val icon = req.icon?.let { if (it.isEmpty()) "" else validIcon(it) }
     val owner =
         req.ownerID?.let { raw ->
-            val id = runCatching { UUID.fromString(raw) }.getOrNull() ?: Error.text("invalid owner id")
+            val id = raw.toUUIDOrNull() ?: Error.text("invalid owner id")
             if (!isMember(id, competition.id)) Error.text("the new owner must be a member")
             id
         }
@@ -576,7 +576,7 @@ private val COMPETITION_MEMBER_DELETE_ROUTE: suspend RoutingContext.() -> Unit =
     val competition = call.competitionForOwner(userID)
 
     val member =
-        call.parameters["userID"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        call.parameters["userID"]?.toUUIDOrNull()
             ?: Error.text("invalid user id")
     if (member == competition.ownerID) Error.text("the owner can't be removed")
     if (!leaveCompetition(member, competition.id)) Error.notFound("member")
@@ -707,7 +707,7 @@ private suspend fun goalsChanged(competition: Competition) {
  */
 private suspend fun ApplicationCall.namedGoal(competition: Competition): CompetitionGoal {
     parameters["goalID"]?.let { raw ->
-        val id = runCatching { UUID.fromString(raw) }.getOrNull() ?: Error.notFound("goal")
+        val id = raw.toUUIDOrNull() ?: Error.notFound("goal")
         return competitionGoal(competition.id, id) ?: Error.notFound("goal")
     }
     val integration = parameters["integration"] ?: Error.text("missing integration")
@@ -733,11 +733,8 @@ private val COMPETITION_GOAL_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.NoContent)
 }
 
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
-
 private fun ApplicationCall.competitionID(): UUID =
-    parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    parameters["id"]?.toUUIDOrNull()
         ?: Error.text("invalid competition id")
 
 private suspend fun ApplicationCall.competitionForMember(userID: UUID): Competition {

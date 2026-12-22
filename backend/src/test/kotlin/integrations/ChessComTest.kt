@@ -1,5 +1,6 @@
 package com.accountable.integrations
 
+import api.Error
 import integrations.ChessCom
 import integrations.ChessComTable
 import integrations.api.UserIntegrations
@@ -193,6 +194,6 @@ class ChessComTest {
         ChessCom.client =
             mockClient(emptyMap()) { HttpStatusCode.NotFound to """{"code":0}""" }
 
-        assertFailsWith<IllegalStateException> { ChessCom.refresh(testUserID, at(6, 24, 12)) }
+        assertFailsWith<Error> { ChessCom.refresh(testUserID, at(6, 24, 12)) }
     }
 }

@@ -304,7 +304,7 @@ suspend fun stepsClose(userID: UUID, now: Long): Push? {
         val closeFrom = if (daily) DAILY_CLOSE_PERCENT else WEEKLY_CLOSE_PERCENT
         if (progress >= goal.target || progress * 100 < goal.target * closeFrom) continue
         val periodStart = currentWindow(goal.period, now, zone).first
-        if (!claimSend(userID, "steps-close:${goal.period}", periodStart)) continue
+        if (!claimSend(userID, "steps-close:${goal.id}", periodStart)) continue
 
         val left = goal.target - progress
         val body =
@@ -317,13 +317,14 @@ suspend fun stepsClose(userID: UUID, now: Long): Push? {
 
 /** A screen time limit of [userID]'s, their own or from [competition], and what it's at now. */
 private class ScreenTimeLimit(
+    goalID: UUID,
     val goal: GoalDefinition,
     val competition: Competition?,
     /** Minutes used in the limit's current day or week. */
     val used: Long,
     val periodStart: Long,
 ) {
-    val topic = "screen-time-close:${competition?.id ?: "me"}:${goal.period}"
+    val topic = "screen-time-close:$goalID"
     val margin =
         if (goal.period == GoalPeriod.DAILY) SCREEN_TIME_DAILY_CLOSE_MINUTES else SCREEN_TIME_WEEKLY_CLOSE_MINUTES
     val left = goal.target - used
@@ -337,16 +338,17 @@ private suspend fun screenTimeLimits(userID: UUID, now: Long): List<ScreenTimeLi
     val zone = zoneOf(userID)
     val today = Instant.ofEpochMilli(now).atZone(zone).dayOfWeek
     val goals =
-        goalsFor(userID).map { it to null } +
-            competitionsFor(userID).flatMap { c -> goalsForCompetition(c.id).map { it to c } }
+        goalsFor(userID).map { Triple(it.id, it, null) } +
+            competitionsFor(userID).flatMap { c -> goalsForCompetition(c.id).map { Triple(it.id, it, c) } }
     return goals
-        .filter { (goal, _) ->
+        .filter { (_, goal, _) ->
             goal.integration == "screen_time" &&
                 goal.direction == GoalDirection.AT_MOST &&
                 goal.isRequiredOn(today)
         }
-        .map { (goal, competition) ->
+        .map { (id, goal, competition) ->
             ScreenTimeLimit(
+                id,
                 goal,
                 competition,
                 progressFor(userID, goal, now),

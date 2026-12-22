@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Text, View } from "react-native"
 import { router } from "expo-router"
 import { useSetAtom } from "jotai"
-import { ApiError, getSelf, register, useApi } from "@shared/index"
+import { errorMessages, getSelf, register, useApi } from "@shared/index"
 import { tokenStore, userAtom } from "../auth"
 import { AuthForm, AuthSwitch } from "../features/auth/components"
 import { SocialSignIn } from "../features/auth/SocialSignIn"
@@ -35,9 +35,7 @@ export default function Register() {
             setUser(await getSelf(api))
             router.replace(homeAfterSignIn())
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }

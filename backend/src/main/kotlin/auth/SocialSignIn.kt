@@ -10,7 +10,6 @@ import com.auth0.jwt.algorithms.Algorithm
 import com.auth0.jwt.exceptions.JWTVerificationException
 import java.net.URI
 import java.security.interfaces.RSAPublicKey
-import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +28,7 @@ import user.Users
 import user.createUser
 import user.findUserByEmail
 import user.findUserByID
+import user.timezoneOrUTC
 
 /** A way to sign in other than a password. */
 @Serializable
@@ -203,7 +203,7 @@ object SocialAuth {
 
         val errors = User(UUID.randomUUID(), username.trim(), NO_PASSWORD, email, 0).verify()
         if (errors.isNotEmpty()) MultiError.texts(errors)
-        val tz = timezone.takeIf { runCatching { ZoneId.of(it) }.isSuccess } ?: "UTC"
+        val tz = timezoneOrUTC(timezone)
         val appleToken = appleRefreshToken(provider, authorizationCode)
         val user = transaction {
             createUser(username.trim(), email, NO_PASSWORD, tz).also {

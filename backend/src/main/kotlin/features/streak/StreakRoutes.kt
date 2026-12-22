@@ -1,11 +1,8 @@
 package features.streak
 
 import api.Cache
-import api.Error
-import io.ktor.server.application.ApplicationCall
+import auth.userID
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
@@ -62,9 +59,6 @@ suspend fun streakHistoryView(userID: UUID, days: Int): StreakHistoryResponse =
         val detail = streakDays(userID, days, System.currentTimeMillis())
         StreakHistoryResponse(detail.map { it.status }, detail)
     }
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 fun Route.streakRoutes() {
     authenticate("jwt") {

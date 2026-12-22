@@ -5,9 +5,9 @@
 import { Alert } from "react-native"
 import { useAtom } from "jotai"
 import {
-    ApiError,
     connectSignIn,
     disconnectSignIn,
+    errorMessages,
     getSelf,
     type SignInProvider,
     useApi
@@ -27,11 +27,7 @@ const ALL: SignInProvider[] = ["APPLE", "GOOGLE"]
 function failed(title: string, err: unknown) {
     Alert.alert(
         title,
-        err instanceof ApiError
-            ? err.messages.join("\n")
-            : err instanceof Error
-              ? err.message
-              : "Something went wrong"
+        errorMessages(err).join("\n")
     )
 }
 

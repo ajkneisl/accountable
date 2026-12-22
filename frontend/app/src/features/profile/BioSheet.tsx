@@ -3,7 +3,7 @@
 
 import { useState } from "react"
 import { Text } from "react-native"
-import { ApiError, MAX_BIO, updateBio, useApi } from "@shared/index"
+import { errorMessages, MAX_BIO, updateBio, useApi } from "@shared/index"
 import { Sheet, SheetField } from "../../ui/Sheet"
 import { ErrorList, Input } from "../../ui/primitives"
 
@@ -31,9 +31,7 @@ export function BioSheet({
             onSaved(await updateBio(api, draft))
             onClose()
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

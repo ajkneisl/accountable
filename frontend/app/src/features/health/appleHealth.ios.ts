@@ -11,9 +11,7 @@
 import { isRunningInExpoGo } from "expo"
 import {
     type ApiConfig,
-    type ImportedDistanceDay,
     type ImportedSleepDay,
-    type ImportedStepsDay,
     type ImportedWorkout,
     type WorkoutType,
     importDistance,
@@ -23,12 +21,13 @@ import {
     removeDeletedWorkouts
 } from "@shared/index"
 import {
-    DAY_IMPORT_PAGE as SLEEP_IMPORT_PAGE,
+    DAY_IMPORT_PAGE,
     DAY_MS,
     IMPORT_PAGE,
     MAX_METERS_PER_DAY,
     MAX_STEPS_PER_DAY,
     type Span,
+    importInPages,
     localDayStart,
     sleepDays
 } from "./days"
@@ -361,15 +360,9 @@ export async function syncAppleHealthWorkouts(
         })
     )
 
-    let imported = 0
-    for (let i = 0; i < workouts.length; i += IMPORT_PAGE) {
-        const res = await importWorkouts(
-            api,
-            workouts.slice(i, i + IMPORT_PAGE)
-        )
-        imported += res.imported
-    }
-    return imported
+    return importInPages(workouts, IMPORT_PAGE, (page) =>
+        importWorkouts(api, page)
+    )
 }
 
 /**
@@ -458,18 +451,46 @@ export async function syncAppleHealthSleep(
     // Asleep wins over in bed; every day in the window is sent (see sleepDays).
     const days: ImportedSleepDay[] = sleepDays(asleep, inBed, since)
 
-    let imported = 0
-    for (let i = 0; i < days.length; i += SLEEP_IMPORT_PAGE) {
-        const res = await importSleep(api, days.slice(i, i + SLEEP_IMPORT_PAGE))
-        imported += res.imported
-    }
-    return imported
+    return importInPages(days, DAY_IMPORT_PAGE, (page) =>
+        importSleep(api, page)
+    )
+}
+
+/**
+ * Per-day totals of [type] in [unit] from [since]'s local midnight on, rounded
+ * and at most [max]. HealthKit's cumulative sum dedupes what a watch and phone
+ * both counted, so each day's figure is already its total.
+ */
+async function dailyTotals(
+    hk: HealthKit,
+    type: typeof STEPS | typeof DISTANCE,
+    unit: "count" | "m",
+    max: number,
+    since: number
+): Promise<{ day: number; total: number }[]> {
+    const firstDay = localDayStart(since)
+    const stats = await hk.queryStatisticsCollectionForQuantity(
+        type,
+        ["cumulativeSum"],
+        new Date(firstDay),
+        { day: 1 },
+        { filter: { date: { startDate: new Date(firstDay) } }, unit }
+    )
+    return stats.flatMap((s) => {
+        if (!s.startDate) return []
+        const start = localDayStart(new Date(s.startDate).getTime())
+        if (start < firstDay) return []
+        return {
+            // Local noon, so a few hours' gap to the account's zone keeps the date.
+            day: start + DAY_MS / 2,
+            total: Math.min(max, Math.round(s.sumQuantity?.quantity ?? 0))
+        }
+    })
 }
 
 /**
  * Import per-day step totals for every day from [since] (ms epoch) on. Resolves
- * to how many days were written. HealthKit's cumulative sum dedupes steps a
- * watch and phone both counted, so each day's figure is already its total.
+ * to how many days were written.
  */
 export async function syncAppleHealthSteps(
     api: ApiConfig,
@@ -477,45 +498,20 @@ export async function syncAppleHealthSteps(
 ): Promise<number> {
     const hk = getHealthKit()
     if (!hk) return 0
-
-    const firstDay = localDayStart(since)
-    const stats = await hk.queryStatisticsCollectionForQuantity(
-        STEPS,
-        ["cumulativeSum"],
-        new Date(firstDay),
-        { day: 1 },
-        { filter: { date: { startDate: new Date(firstDay) } }, unit: "count" }
+    const days = await dailyTotals(hk, STEPS, "count", MAX_STEPS_PER_DAY, since)
+    return importInPages(days, DAY_IMPORT_PAGE, (page) =>
+        importSteps(
+            api,
+            page.map(({ day, total }) => ({ day, steps: total }))
+        )
     )
-
-    const days: ImportedStepsDay[] = []
-    for (const s of stats) {
-        if (!s.startDate) continue
-        const start = localDayStart(new Date(s.startDate).getTime())
-        if (start < firstDay) continue
-        days.push({
-            // Local noon, so a few hours' gap to the account's zone keeps the date.
-            day: start + DAY_MS / 2,
-            steps: Math.min(
-                MAX_STEPS_PER_DAY,
-                Math.round(s.sumQuantity?.quantity ?? 0)
-            )
-        })
-    }
-
-    let imported = 0
-    for (let i = 0; i < days.length; i += SLEEP_IMPORT_PAGE) {
-        const res = await importSteps(api, days.slice(i, i + SLEEP_IMPORT_PAGE))
-        imported += res.imported
-    }
-    return imported
 }
 
 /**
  * Import per-day walking and running distance, in metres, for every day from
- * [since] (ms epoch) on. Resolves to how many days were written. Like steps,
- * HealthKit's cumulative sum dedupes what a watch and phone both measured.
- * There's no change subscription of its own: distance moves with steps, so it
- * syncs whenever they do.
+ * [since] (ms epoch) on. Resolves to how many days were written. There's no
+ * change subscription of its own: distance moves with steps, so it syncs
+ * whenever they do.
  */
 export async function syncAppleHealthDistance(
     api: ApiConfig,
@@ -523,38 +519,11 @@ export async function syncAppleHealthDistance(
 ): Promise<number> {
     const hk = getHealthKit()
     if (!hk) return 0
-
-    const firstDay = localDayStart(since)
-    const stats = await hk.queryStatisticsCollectionForQuantity(
-        DISTANCE,
-        ["cumulativeSum"],
-        new Date(firstDay),
-        { day: 1 },
-        { filter: { date: { startDate: new Date(firstDay) } }, unit: "m" }
-    )
-
-    const days: ImportedDistanceDay[] = []
-    for (const s of stats) {
-        if (!s.startDate) continue
-        const start = localDayStart(new Date(s.startDate).getTime())
-        if (start < firstDay) continue
-        days.push({
-            // Local noon, so a few hours' gap to the account's zone keeps the date.
-            day: start + DAY_MS / 2,
-            meters: Math.min(
-                MAX_METERS_PER_DAY,
-                Math.round(s.sumQuantity?.quantity ?? 0)
-            )
-        })
-    }
-
-    let imported = 0
-    for (let i = 0; i < days.length; i += SLEEP_IMPORT_PAGE) {
-        const res = await importDistance(
+    const days = await dailyTotals(hk, DISTANCE, "m", MAX_METERS_PER_DAY, since)
+    return importInPages(days, DAY_IMPORT_PAGE, (page) =>
+        importDistance(
             api,
-            days.slice(i, i + SLEEP_IMPORT_PAGE)
+            page.map(({ day, total }) => ({ day, meters: total }))
         )
-        imported += res.imported
-    }
-    return imported
+    )
 }

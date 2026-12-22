@@ -2,10 +2,10 @@ package features.feed
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.contentType
 import io.ktor.server.request.receive
 import io.ktor.http.ContentType
@@ -62,7 +62,7 @@ private val FEED_ROUTE: suspend RoutingContext.() -> Unit = {
             ?: LEGACY_FEED_SOURCES
     val actor =
         params["actor"]?.let {
-            runCatching { UUID.fromString(it) }.getOrNull() ?: Error.text("invalid actor")
+            it.toUUIDOrNull() ?: Error.text("invalid actor")
         }
     call.respond(feedFor(call.userID(), before, limit, sources, actor))
 }
@@ -88,7 +88,7 @@ private val POST_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
         }
     val competitionID =
         req.competitionID?.let {
-            runCatching { UUID.fromString(it) }.getOrNull() ?: Error.notFound("competition")
+            it.toUUIDOrNull() ?: Error.notFound("competition")
         }
     val userID = call.userID()
     val posted = postStatus(userID, req.text, competitionID, photos)
@@ -103,7 +103,7 @@ private val POST_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
 private val STATUS_MENTIONABLE_ROUTE: suspend RoutingContext.() -> Unit = {
     val competitionID =
         call.request.queryParameters["competitionID"]?.let {
-            runCatching { UUID.fromString(it) }.getOrNull() ?: Error.notFound("competition")
+            it.toUUIDOrNull() ?: Error.notFound("competition")
         }
     call.respond(statusMentionableFor(call.userID(), competitionID))
 }
@@ -203,7 +203,7 @@ private const val MANUAL_PHOTO = "A workout you logged yourself keeps the photo 
  */
 private val PHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val workoutID = workoutOfPost(userID, call.postID()) ?: throw Error("That post does not exist.", 404)
+    val workoutID = workoutOfPost(userID, call.postID()) ?: notVisible()
     val photo = call.receiveUpload().file ?: Error.text("add a photo")
     val jpeg = withContext(Dispatchers.IO) { photoJpeg(photo) }
     val photoID = UUID.randomUUID()
@@ -212,7 +212,7 @@ private val PHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
     if (change != PhotoChange.CHANGED) {
         withContext(Dispatchers.IO) { runCatching { Images.storage.delete(ImageKind.WORKOUT, photoID) } }
         if (change == PhotoChange.MANUAL) Error.text(MANUAL_PHOTO)
-        throw Error("That post does not exist.", 404)
+        notVisible()
     }
     setWorkoutPostPhoto(userID, workoutID, photoID)
     Cache.invalidateUser(userID)
@@ -222,11 +222,11 @@ private val PHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
 /** DELETE /api/feed/{id}/photo — take the photo off your own card for a recorded workout. */
 private val UNPHOTO_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
-    val workoutID = workoutOfPost(userID, call.postID()) ?: throw Error("That post does not exist.", 404)
+    val workoutID = workoutOfPost(userID, call.postID()) ?: notVisible()
     when (setImportedWorkoutPhoto(userID, workoutID, null)) {
         PhotoChange.CHANGED -> Unit
         PhotoChange.MANUAL -> Error.text(MANUAL_PHOTO)
-        PhotoChange.MISSING -> throw Error("That post does not exist.", 404)
+        PhotoChange.MISSING -> notVisible()
     }
     setWorkoutPostPhoto(userID, workoutID, null)
     Cache.invalidateUser(userID)
@@ -241,7 +241,7 @@ private val CAPTION_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val caption = normalizeCaption(call.receive<PostCaption>().caption)
     if (!setWorkoutCaption(call.postID(), caption, owner = userID)) {
-        throw Error("That post does not exist.", 404)
+        notVisible()
     }
     Cache.invalidateUser(userID)
     call.respond(PostCaption(caption))
@@ -347,16 +347,13 @@ private suspend fun notifyLiked(likerID: UUID, like: LikeResult) {
         .onFailure { log.warn("like notification failed: user=${like.actorID}", it) }
 }
 
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
-
 private fun ApplicationCall.commentID(): UUID =
-    parameters["commentID"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    parameters["commentID"]?.toUUIDOrNull()
         ?: Error.notFound("comment")
 
 private fun ApplicationCall.postID(): UUID =
-    parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-        ?: throw Error("That post does not exist.", 404)
+    parameters["id"]?.toUUIDOrNull()
+        ?: notVisible()
 
 fun Route.feedRoutes() {
     authenticate("jwt") {

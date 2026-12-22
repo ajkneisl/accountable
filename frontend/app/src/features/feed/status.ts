@@ -3,9 +3,9 @@
 
 import { Alert } from "react-native"
 import {
-    ApiError,
     type ApiConfig,
     deleteStatus,
+    errorMessage,
     reportStatus
 } from "@shared/index"
 import { confirm } from "../../ui/confirm"
@@ -72,9 +72,7 @@ export async function reportUpdate(
     } catch (err) {
         Alert.alert(
             "Couldn't send the report",
-            err instanceof ApiError
-                ? err.messages.join(", ")
-                : "Check your connection and try again."
+            errorMessage(err)
         )
     }
 }
@@ -93,9 +91,7 @@ async function remove(api: ApiConfig, postID: string) {
     } catch (err) {
         Alert.alert(
             "Couldn't delete the update",
-            err instanceof ApiError
-                ? err.messages.join(", ")
-                : "Check your connection and try again."
+            errorMessage(err)
         )
     }
 }

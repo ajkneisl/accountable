@@ -6,7 +6,7 @@ import { useState } from "react"
 import { Alert, Platform, Pressable, Text, TextInput, View } from "react-native"
 import Constants from "expo-constants"
 import {
-    ApiError,
+    errorMessages,
     type FeedbackKind,
     MAX_FEEDBACK,
     sendFeedback,
@@ -70,11 +70,7 @@ export function FeedbackSheet({ onClose }: { onClose: () => void }) {
             onClose()
             Alert.alert("Thanks!", "We read every message.")
         } catch (err) {
-            setErrors(
-                err instanceof ApiError
-                    ? err.messages
-                    : ["Check your connection and try again."]
-            )
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

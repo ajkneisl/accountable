@@ -9,7 +9,7 @@ import { router } from "expo-router"
 import { useSetAtom } from "jotai"
 import Svg, { Path } from "react-native-svg"
 import {
-    ApiError,
+    errorMessages,
     getSelf,
     type SignInProvider,
     socialSignIn,
@@ -29,12 +29,6 @@ import {
     providerToken,
     useSignInProviders
 } from "./social"
-
-function messages(err: unknown): string[] {
-    if (err instanceof ApiError) return err.messages
-    if (err instanceof Error) return [err.message]
-    return ["Something went wrong"]
-}
 
 /** Signed in: store the session and go in, as the password forms do. */
 function useFinishSignIn() {
@@ -75,7 +69,7 @@ export function SocialSignIn() {
             else if (answer.needsUsername)
                 setPending({ ...token, email: answer.email ?? "" })
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
         } finally {
             setBusy(null)
         }
@@ -248,7 +242,7 @@ function ChooseUsernameSheet({
             onClose()
             await onSignedIn(answer.tokens)
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

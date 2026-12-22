@@ -6,6 +6,7 @@ import api.toEntity
 import api.verify.VerificationScope
 import api.verify.Verifiable
 import api.verify.Verifier
+import features.feed.tidyText
 import features.habits.HabitColor
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -17,6 +18,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.lowerCase
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -166,6 +168,10 @@ fun findUserByID(id: UUID): User? = transaction {
     Users.selectAll().where { Users.id eq id }.limit(1).firstOrNull()?.toEntity<User>()
 }
 
+/** [timezone] if it's a zone id we can use, or else "UTC". */
+fun timezoneOrUTC(timezone: String): String =
+    timezone.takeIf { runCatching { ZoneId.of(it) }.isSuccess } ?: "UTC"
+
 /** Per-process cache of resolved timezones, evicted by [updateTimezone] when a user's zone changes. */
 private val zoneCache = ConcurrentHashMap<UUID, ZoneId>()
 
@@ -208,13 +214,7 @@ fun setAvatarVersion(id: UUID, version: Long?): Boolean = transaction {
  * A 400 if it's longer than [MAX_BIO].
  */
 fun normalizeBio(bio: String?): String? {
-    val text =
-        bio?.replace("\r\n", "\n")
-            ?.lines()
-            ?.joinToString("\n") { it.trimEnd() }
-            ?.replace(Regex("\n{3,}"), "\n\n")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: return null
+    val text = bio?.let(::tidyText)?.takeIf { it.isNotEmpty() } ?: return null
     if (text.length > MAX_BIO) Error.text("bio must be at most $MAX_BIO characters")
     return text
 }
@@ -314,9 +314,9 @@ fun findUserByUsername(username: String): User? = transaction {
     Users.selectAll().where { Users.username eq username }.limit(1).firstOrNull()?.toEntity<User>()
 }
 
-/** Find a user by [email]. */
+/** Find a user by [email], whatever its capitals. */
 fun findUserByEmail(email: String): User? = transaction {
-    Users.selectAll().where { Users.email eq email }.limit(1).firstOrNull()?.toEntity<User>()
+    Users.selectAll().where { Users.email.lowerCase() eq email.lowercase() }.limit(1).firstOrNull()?.toEntity<User>()
 }
 
 /**

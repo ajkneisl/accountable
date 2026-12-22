@@ -2,6 +2,7 @@ package auth
 
 import api.Error
 import api.MultiError
+import api.webUrl
 import at.favre.lib.crypto.bcrypt.BCrypt
 import email.Email
 import email.Mail
@@ -48,9 +49,6 @@ object PasswordReset {
     private const val MAX_ACCOUNTS = 5
 
     private val random = SecureRandom()
-
-    /** Where reset links point; the web app serves the reset form there. */
-    private val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
 
     /**
      * Email a reset link to the account [identifier] names: a username, or an email address (every

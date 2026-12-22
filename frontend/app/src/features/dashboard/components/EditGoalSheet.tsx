@@ -9,9 +9,9 @@
 import { useState } from "react"
 import { LayoutAnimation, Text, View } from "react-native"
 import {
-    ApiError,
-    GOAL_NAME_MAX,
+    errorMessages,
     type Goal,
+    GOAL_NAME_MAX,
     type GoalColor,
     requiredDaysOf,
     type WorkoutType
@@ -33,12 +33,6 @@ import { GoalIconButton, GoalIconGrid } from "./GoalIconPicker"
 import { RequiredDaysField } from "./RequiredDaysField"
 import { WorkoutFilterFields } from "./WorkoutFilterFields"
 import { takesMinWorkout, takesWorkoutTypes } from "./workoutFilters"
-
-function messages(err: unknown): string[] {
-    if (err instanceof ApiError) return err.messages
-    if (err instanceof Error) return [err.message]
-    return ["Something went wrong"]
-}
 
 export function EditGoalSheet({
     goal,
@@ -138,7 +132,7 @@ export function EditGoalSheet({
             )
             onClose()
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }
@@ -164,7 +158,7 @@ export function EditGoalSheet({
             await onDelete()
             onClose()
         } catch (err) {
-            setErrors(messages(err))
+            setErrors(errorMessages(err))
             setDeleting(false)
         }
     }

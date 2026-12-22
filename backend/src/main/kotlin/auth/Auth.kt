@@ -3,6 +3,7 @@ package auth
 import api.Error
 import api.MultiError
 import at.favre.lib.crypto.bcrypt.BCrypt
+import features.competition.ownedCompetitionPictures
 import integrations.workoutPhotosOf
 import features.feed.feedPhotosOf
 import org.slf4j.LoggerFactory
@@ -22,11 +23,11 @@ import user.findUserByEmail
 import user.findUserByID
 import user.findUserByUsername
 import user.setDisplayToken
+import user.timezoneOrUTC
 import user.updateEmail
 import user.updatePassword
 import api.verify.verify
 import java.security.SecureRandom
-import java.time.ZoneId
 import java.util.HexFormat
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -85,7 +86,7 @@ object Auth {
         errors += passwordErrors(plainPassword)
         if (errors.isNotEmpty()) MultiError.texts(errors)
 
-        val tz = timezone.takeIf { runCatching { ZoneId.of(it) }.isSuccess } ?: "UTC"
+        val tz = timezoneOrUTC(timezone)
         val hash = BCrypt.withDefaults().hashToString(12, plainPassword.toCharArray())
         val user = createUser(username, email, hash, tz)
 
@@ -96,7 +97,7 @@ object Auth {
      * Login
      *
      * @param username The user provided username.
-     * @param plainPassword The use rprovided password.
+     * @param plainPassword The user provided password.
      */
     fun login(username: String, plainPassword: String): TokenResponse {
         val user = findUserByUsername(username) ?: Error.unauthorized("invalid credentials")
@@ -134,7 +135,8 @@ object Auth {
         if (trimmed.isBlank()) Error.text("email must not be blank")
         if (trimmed.length > 320) Error.text("email must be at most 320 characters")
         if (trimmed == user.email) return
-        if (findUserByEmail(trimmed) != null) Error.text("email is already taken")
+        // Changing only its capitals finds their own account.
+        if (findUserByEmail(trimmed).let { it != null && it.id != userID }) Error.text("email is already taken")
         updateEmail(userID, trimmed)
     }
 
@@ -158,6 +160,11 @@ object Auth {
             runCatching { feedPhotosOf(userID) }
                 .onFailure { log.warn("couldn't list the feed photos of {}", userID, it) }
                 .getOrDefault(emptyList())
+        // The competitions they own go with the account too.
+        val competitionPictures =
+            runCatching { ownedCompetitionPictures(userID) }
+                .onFailure { log.warn("couldn't list the competition pictures of {}", userID, it) }
+                .getOrDefault(emptyList())
         val appleTokens =
             runCatching { SocialAuth.appleTokensOf(userID) }
                 .onFailure { log.warn("couldn't list the Apple tokens of {}", userID, it) }
@@ -171,6 +178,10 @@ object Auth {
         // The account is gone either way; a picture left behind is only orphaned.
         runCatching { Images.storage.delete(ImageKind.AVATAR, userID) }
             .onFailure { log.warn("couldn't delete the picture of deleted user {}", userID, it) }
+        competitionPictures.forEach { competition ->
+            runCatching { Images.storage.delete(ImageKind.COMPETITION, competition) }
+                .onFailure { log.warn("couldn't delete the picture of competition {}", competition, it) }
+        }
         photos.forEach { photo ->
             runCatching { Images.storage.delete(ImageKind.WORKOUT, photo) }
                 .onFailure { log.warn("couldn't delete workout photo {} of deleted user {}", photo, userID, it) }

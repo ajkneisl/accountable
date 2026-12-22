@@ -4,7 +4,7 @@
 import { useState } from "react"
 import { Text, View } from "react-native"
 import { router } from "expo-router"
-import { ApiError, requestPasswordReset, useApi } from "@shared/index"
+import { errorMessages, requestPasswordReset, useApi } from "@shared/index"
 import { AuthForm } from "../features/auth/components"
 import { Button, ErrorList, Input, Label } from "../ui/primitives"
 
@@ -22,9 +22,7 @@ export default function ForgotPassword() {
             await requestPasswordReset(api, identifier)
             setSent(true)
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }

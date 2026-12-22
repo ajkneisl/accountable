@@ -16,6 +16,7 @@ import {
     goalKey,
     goalTitle,
     integrationVisual,
+    isLimit,
     localWeekday,
     streakText
 } from "../format"
@@ -441,13 +442,19 @@ function GoalProgress({
         }
     })
     // Days: on pace first, then most days hit, then furthest along today.
+    // Weeks: most first, or for a limit, least used, with anyone who hasn't
+    // connected it (a stand-in 0) last.
     const today = localWeekday()
+    const limit = isLimit(board.integration, board.metric)
     rows.sort((a, b) =>
         daily
             ? Number(b.onPace) - Number(a.onPace) ||
               b.daysHit - a.daysHit ||
               (b.m.vals[today] ?? 0) - (a.m.vals[today] ?? 0)
-            : b.m.total - a.m.total
+            : limit
+              ? Number(b.m.connected !== false) -
+                    Number(a.m.connected !== false) || a.m.total - b.m.total
+              : b.m.total - a.m.total
     )
     const amount = (v: number) =>
         formatAmount(board.integration, board.metric, v)

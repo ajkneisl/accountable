@@ -1,7 +1,13 @@
 import { useState, type SubmitEvent } from "react"
 import { useAtomValue, useSetAtom } from "jotai"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
-import { ApiError, getSelf, login, syncTimezone, useApi } from "@shared/index"
+import {
+    errorMessages,
+    getSelf,
+    login,
+    syncTimezone,
+    useApi
+} from "@shared/index"
 import { tokenStore, userAtom } from "../../auth"
 import { LogoLink } from "../common/primitives"
 import { PasswordInput } from "./AuthCard"
@@ -47,9 +53,7 @@ export default function Login() {
             await syncTimezone(api, me.timezone)
             navigate(nextPath(params), { replace: true })
         } catch (err) {
-            if (err instanceof ApiError) setErrors(err.messages)
-            else if (err instanceof Error) setErrors([err.message])
-            else setErrors(["Something went wrong"])
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }

@@ -5,9 +5,9 @@
 import { Alert } from "react-native"
 import { router } from "expo-router"
 import {
-    ApiError,
     type ApiConfig,
     deleteComment,
+    errorMessage,
     type FeedComment,
     reportComment,
     reportWorkoutCaption,
@@ -57,9 +57,7 @@ export function openComments(postID: string, compose = false) {
 function failed(title: string, err: unknown) {
     Alert.alert(
         title,
-        err instanceof ApiError
-            ? err.messages.join(", ")
-            : "Check your connection and try again."
+        errorMessage(err)
     )
 }
 

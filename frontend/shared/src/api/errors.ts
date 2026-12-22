@@ -32,7 +32,12 @@ export async function readErrorMessages(
     method: string,
     path: string
 ): Promise<string[]> {
-    const fallback = [`${method} ${path} failed: ${res.status}`]
+    // Also for a body that isn't ours, like a proxy's error page: never shown.
+    const fallback = [
+        res.status >= 500
+            ? "Something went wrong on our end. Try again."
+            : `${method} ${path} failed: ${res.status}`
+    ]
     const text = await res.text().catch(() => "")
     if (!text) return fallback
 
@@ -52,6 +57,18 @@ export async function readErrorMessages(
         }
         return fallback
     } catch {
-        return [text]
+        return fallback
     }
+}
+
+/** The messages to show for a caught [err], from {@link request} or thrown on the device. */
+export function errorMessages(err: unknown): string[] {
+    if (err instanceof ApiError) return err.messages
+    if (err instanceof Error) return [err.message]
+    return ["Something went wrong"]
+}
+
+/** {@link errorMessages} on one line. */
+export function errorMessage(err: unknown): string {
+    return errorMessages(err).join(", ")
 }

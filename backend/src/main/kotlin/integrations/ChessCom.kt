@@ -1,5 +1,6 @@
 package integrations
 
+import api.Error
 import api.suspendTransaction
 import integrations.api.Integration
 import integrations.api.IntegrationRecord
@@ -24,9 +25,8 @@ import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.upsert
 import user.zoneOf
 
@@ -111,12 +111,20 @@ object ChessCom : Integration<ChessCom.ChessComData> {
         val response = client.get("$player/games/$path") { header(HttpHeaders.UserAgent, USER_AGENT) }
         if (response.status == HttpStatusCode.NotFound) {
             val profile = client.get(player) { header(HttpHeaders.UserAgent, USER_AGENT) }
-            if (!profile.status.isSuccess()) error("chess.com has no player '$username'")
+            if (!profile.status.isSuccess()) Error.text("chess.com has no player '$username'")
             return emptyList()
         }
         if (!response.status.isSuccess()) error("chess.com answered ${response.status}")
         return response.body<Archive>().games
     }
+
+    override fun dataOf(row: ResultRow) =
+        ChessComData(
+            date = row[ChessComTable.date],
+            games = row[ChessComTable.games],
+            wins = row[ChessComTable.wins],
+            draws = row[ChessComTable.draws],
+        )
 
     /**
      * Pull and upsert. Backfills every day of the month in the same pass — the read routes only
@@ -142,42 +150,6 @@ object ChessCom : Integration<ChessCom.ChessComData> {
             }
         }
         return IntegrationRecord(targetDay, now)
-    }
-
-    override suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<ChessComData>? {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return suspendTransaction {
-            ChessComTable.selectAll()
-                .where { (ChessComTable.userID eq userID) and (ChessComTable.date eq dayStart) }
-                .limit(1)
-                .firstOrNull()
-                ?.let {
-                    IntegrationRecord(
-                        data =
-                            ChessComData(
-                                date = it[ChessComTable.date],
-                                games = it[ChessComTable.games],
-                                wins = it[ChessComTable.wins],
-                                draws = it[ChessComTable.draws],
-                            ),
-                        fetchedAt = it[ChessComTable.fetchedAt],
-                    )
-                }
-        }
-    }
-
-    override suspend fun history(userID: UUID, since: Long): List<ChessComData> = suspendTransaction {
-        ChessComTable.selectAll()
-            .where { (ChessComTable.userID eq userID) and (ChessComTable.date greaterEq since) }
-            .orderBy(ChessComTable.date, SortOrder.DESC)
-            .map {
-                ChessComData(
-                    date = it[ChessComTable.date],
-                    games = it[ChessComTable.games],
-                    wins = it[ChessComTable.wins],
-                    draws = it[ChessComTable.draws],
-                )
-            }
     }
 
     @Serializable private data class Archive(val games: List<Game> = emptyList())

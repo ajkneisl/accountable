@@ -25,6 +25,7 @@ import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
@@ -33,6 +34,7 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.transactions.transaction
 import user.RefreshTokens
 import user.Users
+import user.updateTimezone
 
 class AppleFitnessTest {
     private val testUserID = UUID.randomUUID()
@@ -199,6 +201,27 @@ class AppleFitnessTest {
         // Calories ignore it: the minimum is only for counting workouts.
         val calories = longOnes.copy(metric = "calories")
         assertEquals(800L, sumMetric(testUserID, calories, start, end))
+    }
+
+    @Test
+    fun `a filtered goal follows a timezone change`() = runBlocking {
+        addWorkout(testUserID, WorkoutType.RUN, 30, 100, lateEveningLocal)
+        val goal =
+            Goal(
+                testUserID, "apple_fitness", "workouts", GoalPeriod.DAILY, 1, 0,
+                workoutTypes = setOf(WorkoutType.RUN),
+            )
+        // 10pm in Chicago is 11pm in New York: the same date, whose midnight is an hour earlier.
+        assertTrue(updateTimezone(testUserID, "America/New_York"))
+        val today = startOfDay(lateEveningLocal, ZoneId.of("America/New_York"))
+        try {
+            assertEquals(
+                mapOf(today to 1L),
+                metricByDay(testUserID, goal, today, today + 24 * 60 * 60 * 1000),
+            )
+        } finally {
+            updateTimezone(testUserID, "America/Chicago")
+        }
     }
 
     @Test

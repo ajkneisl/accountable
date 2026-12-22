@@ -1,5 +1,6 @@
 package features.goals
 
+import api.Error
 import integrations.WorkoutType
 import java.time.DayOfWeek
 import kotlinx.serialization.builtins.SetSerializer
@@ -75,6 +76,12 @@ fun normalizeWorkoutTypes(types: Collection<WorkoutType>?): Set<WorkoutType>? =
 /** [types] as the JSON a `workout_types` column holds, or null for none. */
 fun encodeWorkoutTypes(types: Set<WorkoutType>?): String? =
     types?.let { Json.encodeToString(SetSerializer(WorkoutType.serializer()), it.sorted().toSet()) }
+
+/** 400 unless [days] is a non-empty set of weekdays, 0 = Monday … 6 = Sunday. */
+fun validateDays(days: List<Int>) {
+    if (days.isEmpty()) Error.text("pick at least one day")
+    if (days.any { it !in 0..6 }) Error.text("days must be between 0 (Monday) and 6 (Sunday)")
+}
 
 /** [days] (0 = Monday … 6 = Sunday) as a [GoalDefinition.requiredDays] mask. */
 fun dayMask(days: List<Int>): Int = days.fold(0) { mask, day -> mask or (1 shl day) }

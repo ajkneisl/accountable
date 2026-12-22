@@ -2,6 +2,7 @@ package features.feedback
 
 import api.Error
 import api.suspendTransaction
+import api.webUrl
 import email.Email
 import email.Mail
 import features.moderation.AdminUser
@@ -150,7 +151,6 @@ private fun notifyAdmins(
             FeedbackKind.IDEA -> "Idea"
             FeedbackKind.OTHER -> "Feedback"
         }
-    val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
     val from = listOfNotNull(platform, appVersion).joinToString(" ")
     val text =
         buildList {

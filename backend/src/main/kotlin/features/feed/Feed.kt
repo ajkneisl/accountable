@@ -3,6 +3,7 @@ package features.feed
 import api.Error
 import api.suspendTransaction
 import api.toEntity
+import api.toUUIDOrNull
 import features.competition.Competitions
 import features.competition.competitionsFor
 import features.competition.goalsForCompetition
@@ -46,10 +47,6 @@ import user.displayColor
 import user.findUserByID
 
 /**
- * Sources that post whenever there's activity. The rest (steps, sleep, screen time) accumulate or
- * arrive as one daily total, so they only post when a goal is met.
- */
-/**
  * The sources every released app can draw a card for. An app that doesn't say which it knows gets
  * only these, since a card for a source it has never heard of would break its feed; newer apps
  * list theirs, so a source added after this just needs adding there.
@@ -57,6 +54,10 @@ import user.findUserByID
 internal val LEGACY_FEED_SOURCES =
     setOf("github", "leetcode", "apple_fitness", "apple_steps", "apple_sleep", "screen_time")
 
+/**
+ * Sources that post whenever there's activity. The rest (steps, sleep, screen time) accumulate or
+ * arrive as one daily total, so they only post when a goal is met.
+ */
 internal val ACTIVITY_SOURCES =
     setOf(GitHub.name, LeetCode.name, ChessCom.name, AppleFitness.name)
 
@@ -624,7 +625,7 @@ data class FeedCursor(val lastActivityAt: Long, val id: UUID) {
         /** Null if [raw] isn't a cursor from [encode]. */
         fun parse(raw: String): FeedCursor? {
             val at = raw.substringBefore('_').toLongOrNull() ?: return null
-            val id = runCatching { UUID.fromString(raw.substringAfter('_')) }.getOrNull()
+            val id = raw.substringAfter('_').toUUIDOrNull()
             return id?.let { FeedCursor(at, it) }
         }
     }

@@ -143,7 +143,8 @@ async function refreshSession(rejectedToken: string | null): Promise<boolean> {
             tokenStore.set(await refresh(apiConfig, stored))
             return true
         } catch (err) {
-            if (err instanceof ApiError) endSession()
+            // Only a 401 is a rejection: a 502 while the server restarts isn't.
+            if (err instanceof ApiError && err.status === 401) endSession()
             return false
         }
     })().finally(() => {
@@ -169,7 +170,7 @@ async function refreshDisplay(rejectedToken: string | null): Promise<boolean> {
             displayAccessToken = access.accessToken
             return true
         } catch (err) {
-            if (err instanceof ApiError) {
+            if (err instanceof ApiError && err.status === 401) {
                 displayAccessToken = null
                 getDefaultStore().set(userAtom, null)
             }

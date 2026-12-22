@@ -2,6 +2,8 @@ package features.goals
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import features.competition.CompetitionGoal
 import features.competition.competitionGoal
 import features.competition.competitionGoalByID
@@ -16,8 +18,6 @@ import integrations.api.Integrations
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -97,7 +97,7 @@ data class ReorderGoalsRequest(val ids: List<String>)
 
 /** [ids] as goal IDs, or a 400 if one isn't. */
 fun goalIDs(ids: List<String>): List<UUID> =
-    ids.map { runCatching { UUID.fromString(it) }.getOrNull() ?: Error.text("invalid goal id") }
+    ids.map { it.toUUIDOrNull() ?: Error.text("invalid goal id") }
 
 /**
  * Goal payload with current-period progress and the last 7 days of raw values.
@@ -233,8 +233,7 @@ fun goalIcon(integration: String, metric: String, raw: String): WorkoutType? {
 private fun validateRequiredDays(period: GoalPeriod, days: List<Int>?) {
     if (days == null) return
     if (period != GoalPeriod.DAILY) Error.text("only daily goals can require specific days")
-    if (days.isEmpty()) Error.text("pick at least one day")
-    if (days.any { it !in 0..6 }) Error.text("days must be between 0 (Monday) and 6 (Sunday)")
+    validateDays(days)
 }
 
 /**
@@ -487,14 +486,14 @@ private suspend fun ApplicationCall.weekGoal(userID: UUID): GoalDefinition? {
     val competitionID =
         request.queryParameters["competition"] ?: return goalFor(userID, integration, metric, period)
     val competition =
-        runCatching { UUID.fromString(competitionID) }.getOrNull()
+        competitionID.toUUIDOrNull()
             ?: Error.text("invalid competition")
     if (!isMember(userID, competition)) return null
     return competitionGoal(competition, integration, metric, period)
 }
 
 private fun parseGoalID(raw: String): UUID =
-    runCatching { UUID.fromString(raw) }.getOrNull() ?: Error.notFound("goal")
+    raw.toUUIDOrNull() ?: Error.notFound("goal")
 
 /** A goal's identity, as older apps address it by `/{integration}/{metric}/{period}`. */
 private data class GoalPath(val integration: String, val metric: String, val period: GoalPeriod)
@@ -508,9 +507,6 @@ private fun ApplicationCall.goalPath(): GoalPath {
             ?: Error.text("period must be DAILY or WEEKLY")
     return GoalPath(integration, metric, period)
 }
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 private fun validateMetric(integration: String, metric: String) {
     if (integration !in Integrations.byName) Error.notFound("integration")

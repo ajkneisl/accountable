@@ -2,15 +2,14 @@ package integrations
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import features.feed.deleteWorkoutPost
 import features.feed.normalizeCaption
 import features.feed.publishFeed
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.contentType
-import io.ktor.server.application.ApplicationCall
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -162,7 +161,7 @@ private val WORKOUT_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val rawId = call.parameters["id"] ?: Error.text("missing workout id")
     val workoutID =
-        runCatching { UUID.fromString(rawId) }.getOrNull()
+        rawId.toUUIDOrNull()
             ?: Error.text("invalid workout id")
     val removed = removeWorkout(userID, workoutID)
     if (!removed) Error.notFound("workout")
@@ -172,9 +171,6 @@ private val WORKOUT_DELETE_ROUTE: suspend RoutingContext.() -> Unit = {
     publishFeed(userID)
     call.respond(HttpStatusCode.NoContent)
 }
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 /**
  * Mounted under /api/integrations so auth + path-prefix from [integrations.api.integrationRoutes]

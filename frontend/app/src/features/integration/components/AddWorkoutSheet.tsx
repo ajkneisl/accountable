@@ -6,7 +6,7 @@
 import { useRef, useState } from "react"
 import { Pressable, Text, TextInput, View } from "react-native"
 import {
-    ApiError,
+    errorMessages,
     logWorkout,
     MAX_CAPTION,
     useApi,
@@ -132,11 +132,7 @@ export function AddWorkoutSheet({
             onCreated()
             onClose()
         } catch (err) {
-            setErrors(
-                err instanceof ApiError
-                    ? err.messages
-                    : ["Check your connection and try again."]
-            )
+            setErrors(errorMessages(err))
         } finally {
             setSubmitting(false)
         }

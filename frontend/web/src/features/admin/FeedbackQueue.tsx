@@ -4,15 +4,16 @@
 
 import { useEffect, useState } from "react"
 import {
-    ApiError,
     type AdminFeedback,
-    type FeedbackKind,
     archiveFeedback,
     avatarUrl,
+    errorMessages,
+    type FeedbackKind,
     listFeedback,
     useApi
 } from "@shared/index"
-import { FormErrors, errorMessages } from "../auth/AuthCard"
+import { FormErrors } from "../auth/AuthCard"
+import { lostAccess } from "./access"
 import { ago } from "./format"
 
 type View = "open" | "archived"
@@ -28,10 +29,6 @@ const PLATFORM_LABEL: Record<string, string> = {
     android: "Android",
     web: "Web"
 }
-
-/** The server refused an admin request: the session's two-factor code has run out. */
-const lostAccess = (err: unknown) =>
-    err instanceof ApiError && err.status === 403
 
 function FeedbackCard({
     item,

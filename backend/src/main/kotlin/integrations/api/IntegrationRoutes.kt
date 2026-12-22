@@ -2,6 +2,7 @@ package integrations.api
 
 import api.Cache
 import api.Error
+import auth.userID
 import features.feed.publishFeed
 import integrations.IntegrationData
 import integrations.appleFitnessRoutes
@@ -12,8 +13,6 @@ import integrations.screenTimeRoutes
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -22,10 +21,14 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import io.ktor.util.logging.KtorSimpleLogger
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import user.zoneOf
+
+private val log = KtorSimpleLogger("IntegrationRoutes")
 
 /** Minimum time between user-triggered upstream refreshes for today's row (per integration). */
 private const val REFRESH_COOLDOWN_MS = 5L * 60 * 1000
@@ -155,9 +158,13 @@ private val INTEGRATION_ENABLE_ROUTE: suspend RoutingContext.() -> Unit = {
     val name = call.integrationName()
 
     val req = call.receive<EnableIntegrationRequest>()
-    if (req.externalID.isBlank()) Error.text("externalID must not be blank")
+    val externalID = req.externalID.trim()
+    if (externalID.isEmpty()) Error.text("externalID must not be blank")
+    if (externalID.length > MAX_EXTERNAL_ID) {
+        Error.text("externalID must be at most $MAX_EXTERNAL_ID characters")
+    }
 
-    enableIntegration(userID, name, req.externalID)
+    enableIntegration(userID, name, externalID)
     Cache.invalidateUser(userID)
 
     call.respond(HttpStatusCode.NoContent)
@@ -195,7 +202,7 @@ private val INTEGRATION_GET_ROUTE: suspend RoutingContext.() -> Unit = {
                         cached == null ||
                             System.currentTimeMillis() - cached.fetchedAt >= REFRESH_COOLDOWN_MS
                     ) {
-                        integration.refresh(userID, target).also {
+                        refreshOrExplain(integration, userID, target).also {
                             Cache.invalidateUser(userID)
                             publishFeed(userID)
                         }
@@ -233,8 +240,24 @@ private val INTEGRATION_HISTORY_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(integration.history(userID, since))
 }
 
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+/**
+ * [Integration.refresh], failing with something to show the user. Whatever upstream did wrong is
+ * only logged. An [Error] is meant for them already, and passes through.
+ */
+private suspend fun refreshOrExplain(
+    integration: Integration<*>,
+    userID: UUID,
+    date: Long,
+): IntegrationRecord<*> =
+    try {
+        integration.refresh(userID, date)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (integration.name !in integrationsFor(userID)) Error.text("Connect this integration first.")
+        log.warn("refresh failed: user=$userID integration=${integration.name}", e)
+        throw Error("Couldn't refresh your data right now. Check your username, or try again later.", 502)
+    }
 
 private fun ApplicationCall.integrationName(): String {
     val name = parameters["name"] ?: Error.text("missing integration name")

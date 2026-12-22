@@ -6,7 +6,7 @@
 import { useState } from "react"
 import { Pressable, Text } from "react-native"
 import {
-    ApiError,
+    errorMessages,
     MAX_CAPTION,
     removeFeedPostPhoto,
     setFeedPostCaption,
@@ -120,11 +120,7 @@ function CaptionSheet({
                 onCaptionSaved(await setFeedPostCaption(api, postID, draft))
             onClose()
         } catch (err) {
-            setErrors(
-                err instanceof ApiError
-                    ? err.messages
-                    : ["Check your connection and try again."]
-            )
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

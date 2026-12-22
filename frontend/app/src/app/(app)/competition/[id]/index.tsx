@@ -18,8 +18,8 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router"
 import { useAtomValue } from "jotai"
 import { SafeAreaView } from "react-native-safe-area-context"
 import {
-    ApiError,
     type CompetitionDetail,
+    errorMessage,
     getCompetition,
     useApi
 } from "@shared/index"
@@ -41,12 +41,6 @@ import { GearIcon } from "../../../../ui/icons"
 import { Card, Display, ErrorList, Mono } from "../../../../ui/primitives"
 import { CompetitionIcon } from "../../../../features/competition/components/CompetitionIcon"
 import { useColors, useScheme } from "../../../../theme"
-
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
-}
 
 /** Where the goals page sits among the pages below. */
 const GOALS_PAGE = 2
@@ -87,7 +81,7 @@ export default function Competition() {
                 if (!cancelled) setDetail(d)
             })
             .catch((err) => {
-                if (!cancelled) setError(messageFor(err))
+                if (!cancelled) setError(errorMessage(err))
             })
             .finally(() => {
                 if (!cancelled) setLoading(false)

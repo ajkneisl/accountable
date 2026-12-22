@@ -47,13 +47,14 @@ import {
 import {
     formatAmount,
     formatWeekRange,
+    goalDescription,
+    goalTitle,
     integrationVisual,
+    isLimit,
     localWeekday,
     localWeekStart,
     meetsTarget,
-    streakLabel,
-    unitLabel,
-    workoutTypesLabel
+    streakLabel
 } from "../../dashboard/types"
 import { FALLBACK_BAR_COLOR, onMemberFill } from "../colors"
 import {
@@ -81,23 +82,6 @@ function boardKey(b: {
 }): string {
     // Without an ID, a server from before goals had them.
     return b.id ?? `${b.integration}:${b.metric}:${b.period}`
-}
-
-/** What a shared goal is called: its name, or else its {@link goalRules}. */
-function goalLabel(board: CompetitionGoalBoard): string {
-    return board.name?.trim() || goalRules(board)
-}
-
-/** "5 commits / week" style label for a shared goal: what it takes to hit it. */
-function goalRules(board: CompetitionGoalBoard): string {
-    const unit = unitLabel(board.integration, board.metric)
-    const cadence = board.period === "DAILY" ? "day" : "week"
-    const target = formatAmount(board.integration, board.metric, board.target)
-    const types = board.workoutTypes?.length
-        ? ` · ${workoutTypesLabel(board.workoutTypes)}`
-        : ""
-    const minimum = board.minWorkoutMin ? ` · ${board.minWorkoutMin}+ min` : ""
-    return `${target} ${unit} / ${cadence}${types}${minimum}`
 }
 
 const WEEKDAY = ["M", "T", "W", "T", "F", "S", "S"]
@@ -445,6 +429,7 @@ function GoalProgress({
     // A daily goal has to be hit every day, so its whole week shows each
     // member's days. A picked day shows that day's amount against the target.
     const dayView = daily && day === null
+    const limit = isLimit(board.integration, board.metric)
     const shown = (m: CompetitionMemberWeek) =>
         day !== null ? (m.vals[day] ?? 0) : m.total
     const rows = board.members.map((m) => {
@@ -466,6 +451,14 @@ function GoalProgress({
                 b.daysHit - a.daysHit ||
                 (b.m.vals[today] ?? 0) - (a.m.vals[today] ?? 0)
         )
+    // Most first, except on a limit, where the least used is the best. Without
+    // the integration there's nothing to rank, only a stand-in 0.
+    else if (limit)
+        rows.sort(
+            (a, b) =>
+                Number(b.m.connected !== false) -
+                    Number(a.m.connected !== false) || shown(a.m) - shown(b.m)
+        )
     else rows.sort((a, b) => shown(b.m) - shown(a.m))
     const amount = (v: number) =>
         formatAmount(board.integration, board.metric, v)
@@ -481,7 +474,11 @@ function GoalProgress({
     let featured: CompetitionMemberWeek[]
     if (rankedDay) {
         const leader = rows[0]?.m
-        featured = leader && shown(leader) > 0 ? [leader] : []
+        // On a limit, 0 on a day others have used some is the best there is.
+        const led = limit
+            ? leader?.connected !== false && rows.some((r) => shown(r.m) > 0)
+            : leader && shown(leader) > 0
+        featured = leader && led ? [leader] : []
         summary = featured.length
             ? `${leader.username} led on ${dayName} with ${amount(shown(leader))}`
             : `Nothing on ${dayName} yet`
@@ -508,7 +505,7 @@ function GoalProgress({
                 onPress={onToggle}
                 accessibilityRole="button"
                 accessibilityState={{ expanded }}
-                accessibilityLabel={`${goalLabel(board)}, ${named && expanded ? `${goalRules(board)}, ` : ""}${visual.sourceLabel}. ${summary}`}
+                accessibilityLabel={`${goalTitle(board)}, ${named && expanded ? `${goalDescription(board)}, ` : ""}${visual.sourceLabel}. ${summary}`}
                 className="flex-row items-center gap-3 px-5 py-4 active:opacity-70"
             >
                 <SourceTile
@@ -521,7 +518,7 @@ function GoalProgress({
                         numberOfLines={1}
                         className="text-base font-semibold tracking-tight text-ink"
                     >
-                        {goalLabel(board)}
+                        {goalTitle(board)}
                     </Text>
                     <Text numberOfLines={1} className="text-[13px] text-ink-3">
                         {summary}
@@ -559,7 +556,7 @@ function GoalProgress({
                         who didn't set it; unnamed, its title already does. */}
                     {named && (
                         <Text className="mb-3 text-[12px] text-ink-3">
-                            {goalRules(board)}
+                            {goalDescription(board)}
                         </Text>
                     )}
                     {rankedDay ? (
@@ -791,7 +788,7 @@ export type CompetitionWeekView = ReturnType<typeof useCompetitionWeek>
 
 /** "Hit" or "Not yet", for a goal's mark in the standings. */
 function hitLabel(board: CompetitionGoalBoard, hit: boolean): string {
-    return `${goalLabel(board)}: ${hit ? "on pace" : "not on pace"}`
+    return `${goalTitle(board)}: ${hit ? "on pace" : "not on pace"}`
 }
 
 /**

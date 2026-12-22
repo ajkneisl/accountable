@@ -1,6 +1,7 @@
 import api.Error
 import api.MultiError
 import api.initDb
+import api.toUUIDOrNull
 import auth.JwtConfig
 import auth.authRoutes
 import auth.mfaRoutes
@@ -16,6 +17,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -24,6 +26,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.react
 import io.ktor.server.http.content.singlePageApplication
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -33,6 +36,7 @@ import io.ktor.server.plugins.doublereceive.DoubleReceive
 import io.ktor.server.plugins.requestvalidation.RequestValidation
 import io.ktor.server.plugins.requestvalidation.RequestValidationException
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.ContentTransformationException
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.uri
@@ -48,7 +52,6 @@ import features.feedback.feedbackRoutes
 import features.moderation.reportRoutes
 import notifications.NotificationWorker
 import notifications.notificationRoutes
-import java.util.UUID
 import user.Activity
 import user.avatarRoutes
 import user.userRoutes
@@ -68,6 +71,9 @@ fun Application.rootModule() {
     // Scheduled per-user-local notifications; a no-op unless APNs is configured.
     NotificationWorker.start(this)
 }
+
+private suspend fun ApplicationCall.respondBadBody() =
+    respond(HttpStatusCode.BadRequest, Error.ErrorBody("There was an issue with your request body."))
 
 fun Application.configureModule() {
     install(DefaultHeaders)
@@ -116,7 +122,7 @@ fun Application.configureModule() {
                     // Only a person's own session counts as them being active: a billboard polls
                     // on its own, and the Screen Time extension posts in the background.
                     if (payload.getClaim(JwtConfig.SCOPE_CLAIM).asString() == null) {
-                        runCatching { UUID.fromString(payload.subject) }.getOrNull()?.let {
+                        payload.subject.toUUIDOrNull()?.let {
                             Activity.touch(it)
                         }
                     }
@@ -133,19 +139,10 @@ fun Application.configureModule() {
             call.respond(HttpStatusCode.fromValue(cause.statusCode), Error.ErrorBody(cause.message))
         }
 
-        exception<Throwable> { call, _ ->
-            call.respond(
-                HttpStatusCode.BadRequest,
-                Error.ErrorBody("There was an issue with your request body."),
-            )
-        }
-
-        exception<SerializationException> { call, _ ->
-            call.respond(
-                HttpStatusCode.BadRequest,
-                Error.ErrorBody("There was an issue with your request body."),
-            )
-        }
+        // What receiving a missing, malformed or wrong kind of body throws. Not every
+        // SerializationException: one of ours failing to read its own data is a 500.
+        exception<BadRequestException> { call, _ -> call.respondBadBody() }
+        exception<ContentTransformationException> { call, _ -> call.respondBadBody() }
 
         exception<RequestValidationException> { call, cause ->
             call.respond(HttpStatusCode.BadRequest, MultiError.MultiErrorBody(cause.reasons))
@@ -159,7 +156,8 @@ fun Application.configureModule() {
         }
 
         exception<Throwable> { call, cause ->
-            // Unexpected, so it's logged: the response alone leaves no trace to debug from.
+            // Unexpected, so it's logged. The message can name tables, hosts or IDs, so it never
+            // goes in the response; anything meant for the user is an [Error].
             call.application.environment.log.error(
                 "Unhandled error on {} {}",
                 call.request.httpMethod.value,
@@ -168,7 +166,7 @@ fun Application.configureModule() {
             )
             call.respond(
                 HttpStatusCode.InternalServerError,
-                Error.ErrorBody(cause.message ?: "Internal Server Error"),
+                Error.ErrorBody("Something went wrong on our end. Try again."),
             )
         }
     }

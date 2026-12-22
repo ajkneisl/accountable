@@ -2,19 +2,19 @@ package user
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
 import auth.Auth
 import auth.IdentityProof
 import auth.SignInMethod
 import auth.SocialAuth
 import auth.hasPassword
+import auth.userID
 import features.competition.competitionsFor
 import features.competition.shareACompetition
 import features.habits.HabitColor
 import integrations.api.realignDayBuckets
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -136,13 +136,16 @@ data class DeleteAccountRequest(
  */
 @Serializable data class UserResponse(val userID: String, val username: String, val createdAt: Long)
 
+/** Not found unless [userID] is [viewerID], or shares a competition with them. */
+private suspend fun requireSeen(viewerID: UUID, userID: UUID) {
+    if (viewerID != userID && !shareACompetition(viewerID, userID)) Error.notFound("user")
+}
+
 fun Route.userRoutes() {
     authenticate("jwt") {
         route("/user") {
             get {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val user = findUserByID(userID) ?: Error.notFound("user")
 
@@ -166,9 +169,7 @@ fun Route.userRoutes() {
             }
 
             put("/bio") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val bio = normalizeBio(call.receive<UpdateBioRequest>().bio)
                 if (!updateBio(userID, bio)) Error.notFound("user")
@@ -176,9 +177,7 @@ fun Route.userRoutes() {
             }
 
             delete {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<DeleteAccountRequest>()
                 Auth.deleteAccount(userID, req.currentPassword, req.proof)
@@ -186,18 +185,14 @@ fun Route.userRoutes() {
             }
 
             put("/password") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<ChangePasswordRequest>()
                 call.respond(Auth.changePassword(userID, req.currentPassword, req.newPassword, req.proof))
             }
 
             put("/email") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<ChangeEmailRequest>()
                 Auth.changeEmail(userID, req.currentPassword, req.email, req.proof)
@@ -205,9 +200,7 @@ fun Route.userRoutes() {
             }
 
             put("/timezone") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<UpdateTimezoneRequest>()
                 if (!updateTimezone(userID, req.timezone)) {
@@ -215,13 +208,13 @@ fun Route.userRoutes() {
                 }
                 // The zone defines day boundaries, so re-bucket existing per-day data to it.
                 realignDayBuckets(userID)
+                competitionsFor(userID).forEach { Cache.invalidateCompetition(it.id) }
+                Cache.invalidateUser(userID)
                 call.respond(HttpStatusCode.NoContent)
             }
 
             put("/feed-details") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<UpdateFeedDetailsRequest>()
                 if (!updateFeedDetails(userID, req.enabled)) Error.notFound("user")
@@ -229,9 +222,7 @@ fun Route.userRoutes() {
             }
 
             put("/profile-goals") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<UpdateProfileGoalsRequest>()
                 if (!updateProfileGoals(userID, req.enabled)) Error.notFound("user")
@@ -239,9 +230,7 @@ fun Route.userRoutes() {
             }
 
             put("/color") {
-                val principal = call.principal<JWTPrincipal>()!!
-                val userID =
-                    principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+                val userID = call.userID()
 
                 val req = call.receive<UpdateColorRequest>()
                 if (!updateColor(userID, req.color)) Error.notFound("user")
@@ -251,9 +240,12 @@ fun Route.userRoutes() {
                 call.respond(HttpStatusCode.NoContent)
             }
 
+            // GET /api/user/{name}: yourself, or someone you share a competition with. As with
+            // profiles, to anyone else they don't exist.
             get("/{name}") {
                 val name = call.parameters["name"] ?: Error.text("missing username")
-                val user = findUserByUsername(name) ?: Error.unauthorized("user not found")
+                val user = findUserByUsername(name) ?: Error.notFound("user")
+                requireSeen(call.userID(), user.id)
                 call.respond(
                     UserResponse(
                         userID = user.id.toString(),
@@ -267,14 +259,13 @@ fun Route.userRoutes() {
         // GET /api/users/{id}/profile: yours, or that of someone you share a competition with. To
         // anyone else they don't exist, the same as for reports. Their activity is the feed's.
         get("/users/{id}/profile") {
-            val viewerID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
-                ?: Error.text("invalid token")
+            val viewerID = call.userID()
             val userID =
-                call.parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                call.parameters["id"]?.toUUIDOrNull()
                     ?: Error.notFound("user")
 
             val user = findUserByID(userID) ?: Error.notFound("user")
-            if (viewerID != userID && !shareACompetition(viewerID, userID)) Error.notFound("user")
+            requireSeen(viewerID, userID)
 
             call.respond(
                 ProfileResponse(

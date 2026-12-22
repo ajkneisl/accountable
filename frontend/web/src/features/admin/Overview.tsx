@@ -3,14 +3,15 @@
 
 import { useEffect, useState, type ReactNode } from "react"
 import {
-    ApiError,
     type AdminStats,
-    type CountEntry,
     avatarUrl,
+    type CountEntry,
+    errorMessages,
     getAdminStats,
     useApi
 } from "@shared/index"
-import { FormErrors, errorMessages } from "../auth/AuthCard"
+import { FormErrors } from "../auth/AuthCard"
+import { lostAccess } from "./access"
 import { integrationVisual } from "../billboard/format"
 import { ago, count, percent } from "./format"
 
@@ -146,7 +147,7 @@ export function Overview({
             },
             (err: unknown) => {
                 if (cancelled) return
-                if (err instanceof ApiError && err.status === 403)
+                if (lostAccess(err))
                     onLostAccess()
                 else setErrors(errorMessages(err))
             }

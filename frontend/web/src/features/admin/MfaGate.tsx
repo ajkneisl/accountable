@@ -6,10 +6,11 @@
 import { useEffect, useState, type ReactNode, type SubmitEvent } from "react"
 import qrcode from "qrcode-generator"
 import {
+    enableMfa,
+    errorMessages,
+    getMfaStatus,
     type MfaAccess,
     type MfaSetup,
-    enableMfa,
-    getMfaStatus,
     setupMfa,
     useApi,
     verifyMfa
@@ -17,7 +18,6 @@ import {
 import { tokenStore } from "../../auth"
 import {
     FormErrors,
-    errorMessages,
     inputClass,
     labelClass,
     PasswordInput

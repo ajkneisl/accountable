@@ -3,6 +3,8 @@ package features.feed
 import api.Error
 import api.suspendTransaction
 import api.toEntity
+import api.toUUIDOrNull
+import features.competition.Competitions
 import features.competition.competitionsFor
 import features.competition.membersOf
 import io.ktor.util.logging.KtorSimpleLogger
@@ -16,6 +18,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
@@ -158,7 +161,7 @@ private fun photosOf(detail: String): List<UUID> =
     (runCatching { feedJson.decodeFromString(FeedDetail.serializer(), detail) }.getOrNull() as? StatusDetail)
         ?.photoIDs
         .orEmpty()
-        .mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
+        .mapNotNull { it.toUUIDOrNull() }
 
 /** Take [photoIDs], of updates or comments, out of storage. Best-effort: one left behind is only orphaned. */
 suspend fun deleteFeedPhotos(photoIDs: List<UUID>) {
@@ -178,7 +181,7 @@ suspend fun deleteFeedPhotos(photoIDs: List<UUID>) {
 private suspend fun deleteStatuses(where: () -> Op<Boolean>): Int {
     val (deleted, photos) = suspendTransaction {
         val condition = where() and (FeedPosts.integration eq STATUS_SOURCE)
-        val photos = FeedPosts.select(FeedPosts.detail).where { condition }.flatMap { photosOf(it[FeedPosts.detail]) }
+        val photos = updatePhotosOn(condition)
         val commentPhotos = commentPhotosOn(condition)
         FeedPosts.deleteWhere { condition } to photos + commentPhotos
     }
@@ -207,22 +210,27 @@ suspend fun statusExists(postID: UUID): Boolean = suspendTransaction {
 }
 
 /**
- * The photos that go with [userID]'s account: on their written updates, on their comments, and on
- * anyone's comments on their cards.
+ * The photos that go with [userID]'s account: on their written updates, on their comments, on
+ * anyone's comments on their cards, and on everything posted to the competitions they own, which
+ * are deleted along with them.
  */
 fun feedPhotosOf(userID: UUID): List<UUID> = transaction {
-    val updates =
-        FeedPosts.select(FeedPosts.detail)
-            .where { (FeedPosts.actorID eq userID) and (FeedPosts.integration eq STATUS_SOURCE) }
-            .flatMap { photosOf(it[FeedPosts.detail]) }
-    (updates + commentPhotosBy(userID) + commentPhotosOn(FeedPosts.actorID eq userID)).distinct()
+    val owned =
+        Competitions.select(Competitions.id)
+            .where { Competitions.ownerID eq userID }
+            .map { it[Competitions.id] }
+    val cards = (FeedPosts.actorID eq userID) or (FeedPosts.competitionID inList owned)
+    (updatePhotosOn(cards) + commentPhotosBy(userID) + commentPhotosOn(cards)).distinct()
 }
+
+/** The photos on every written update matching [cards]. Call inside a transaction. */
+private fun updatePhotosOn(cards: Op<Boolean>): List<UUID> =
+    FeedPosts.select(FeedPosts.detail)
+        .where { cards and (FeedPosts.integration eq STATUS_SOURCE) }
+        .flatMap { photosOf(it[FeedPosts.detail]) }
 
 /** The photos on updates posted to [competitionID], and on their comments, which go when it's deleted. */
 suspend fun feedPhotosIn(competitionID: UUID): List<UUID> = suspendTransaction {
-    val updates =
-        FeedPosts.select(FeedPosts.detail)
-            .where { (FeedPosts.competitionID eq competitionID) and (FeedPosts.integration eq STATUS_SOURCE) }
-            .flatMap { photosOf(it[FeedPosts.detail]) }
-    updates + commentPhotosOn(FeedPosts.competitionID eq competitionID)
+    val cards = FeedPosts.competitionID eq competitionID
+    updatePhotosOn(cards) + commentPhotosOn(cards)
 }

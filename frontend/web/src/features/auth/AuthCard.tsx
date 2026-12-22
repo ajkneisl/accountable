@@ -103,14 +103,3 @@ export function FormErrors({ errors }: { errors: string[] }) {
         </ul>
     )
 }
-
-/** The messages to show for a caught request error. */
-export function errorMessages(
-    err: unknown,
-    fallback = "Something went wrong"
-): string[] {
-    if (err && typeof err === "object" && "messages" in err)
-        return (err as { messages: string[] }).messages
-    if (err instanceof Error) return [err.message]
-    return [fallback]
-}

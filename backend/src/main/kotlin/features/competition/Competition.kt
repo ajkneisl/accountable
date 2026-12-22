@@ -7,12 +7,14 @@ import java.util.UUID
 import kotlin.random.Random
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNotNull
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.innerJoin
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import user.Users
 
@@ -209,6 +211,13 @@ suspend fun leaveCompetition(userID: UUID, competitionID: UUID): Boolean = suspe
 /** Rename [competitionID]. */
 suspend fun renameCompetition(competitionID: UUID, name: String) = suspendTransaction {
     Competitions.update({ Competitions.id eq competitionID }) { it[Competitions.name] = name }
+}
+
+/** The competitions [userID] owns that have a picture. */
+fun ownedCompetitionPictures(userID: UUID): List<UUID> = transaction {
+    Competitions.select(Competitions.id)
+        .where { (Competitions.ownerID eq userID) and Competitions.pictureVersion.isNotNull() }
+        .map { it[Competitions.id] }
 }
 
 /** Record a new picture for [competitionID] at [version], or with null, that it was removed. */

@@ -4,8 +4,8 @@
 import { useState } from "react"
 import { Text, View } from "react-native"
 import {
-    ApiError,
     createCompetition,
+    errorMessage,
     joinCompetition,
     useApi
 } from "@shared/index"
@@ -13,12 +13,6 @@ import { Sheet, SheetField } from "../../../ui/Sheet"
 import { ChoiceButton, ErrorList, Input, MONO } from "../../../ui/primitives"
 
 type Mode = "create" | "join"
-
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
-}
 
 export function CompetitionSheet({
     initialMode = "create",
@@ -62,7 +56,7 @@ export function CompetitionSheet({
                 onDone(joined.id)
             }
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setBusy(false)
         }

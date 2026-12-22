@@ -324,6 +324,23 @@ class LeetCodeTest {
     }
 
     @Test
+    fun `a day partly out of the recent window keeps its count`() = runBlocking {
+        val day = 24 * 60 * 60L
+        val yesterday = (1..10).map { "old-$it" to inDayTimestamp - day }
+        val today = (1..15).map { "new-$it" to inDayTimestamp }
+        val difficulties = (yesterday + today).associate { it.first to "Easy" }
+
+        LeetCode.client = mockLeetCodeClient(yesterday, difficulties)
+        LeetCode.refresh(testUserID, testDate)
+        // LeetCode only lists the last 20, so half of yesterday's no longer show.
+        LeetCode.client = mockLeetCodeClient(today + yesterday.take(5), difficulties)
+        LeetCode.refresh(testUserID, testDate)
+
+        assertEquals(15L, LeetCode.getDay(testUserID, testDate)!!.data.easy)
+        assertEquals(10L, LeetCode.getDay(testUserID, testDate - day * 1000)!!.data.easy)
+    }
+
+    @Test
     fun `getDay returns null when no row exists`() = runBlocking {
         val result = LeetCode.getDay(testUserID, testDate)
         assertNull(result)

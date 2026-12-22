@@ -1,7 +1,13 @@
 package integrations.api
 
+import api.suspendTransaction
 import integrations.IntegrationData
 import java.util.UUID
+import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.selectAll
+import user.zoneOf
 
 /**
  * A read-only adapter over an upstream provider, like GitHub. Implementations are responsible
@@ -27,14 +33,32 @@ interface Integration<T : IntegrationData> {
      */
     suspend fun refresh(userID: UUID, date: Long): IntegrationRecord<T>
 
+    /** The day stored in a [row] of [table]. */
+    fun dataOf(row: ResultRow): T
+
     /** Read a single day's stored row, including when it was last fetched. */
-    suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<T>?
+    suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<T>? {
+        val dayStart = startOfDay(date, zoneOf(userID))
+        return suspendTransaction {
+            table
+                .selectAll()
+                .where { (table.userID eq userID) and (table.date eq dayStart) }
+                .firstOrNull()
+                ?.let { IntegrationRecord(dataOf(it), it[table.fetchedAt]) }
+        }
+    }
 
     /**
      * Stored per-day data for [userID] on or after [since] (ms epoch), most-recent day first.
      * Backs the integration detail page's history view. Reads only — never hits upstream.
      */
-    suspend fun history(userID: UUID, since: Long): List<IntegrationData>
+    suspend fun history(userID: UUID, since: Long): List<T> = suspendTransaction {
+        table
+            .selectAll()
+            .where { (table.userID eq userID) and (table.date greaterEq since) }
+            .orderBy(table.date, SortOrder.DESC)
+            .map(::dataOf)
+    }
 }
 
 /**

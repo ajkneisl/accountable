@@ -24,7 +24,7 @@ import { useAtomValue } from "jotai"
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
     addComment,
-    ApiError,
+    errorMessage,
     type FeedComment,
     type FeedPost,
     getComments,
@@ -81,12 +81,6 @@ function ago(at: number): string {
     if (since < DAY_MS) return `${Math.floor(since / HOUR_MS)}h`
     if (since < 7 * DAY_MS) return `${Math.floor(since / DAY_MS)}d`
     return DATE_FMT.format(new Date(at))
-}
-
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
 }
 
 /**
@@ -230,6 +224,8 @@ export default function PostScreen() {
 
     const [post, setPost] = useState<FeedPost | null>(null)
     const [comments, setComments] = useState<FeedComment[]>([])
+    // The latest of them, for a change that lands after others were made.
+    const commentsRef = useRef<FeedComment[]>([])
     const [error, setError] = useState<string | null>(null)
     const [draft, setDraft] = useState("")
     const [sending, setSending] = useState(false)
@@ -270,11 +266,12 @@ export default function PostScreen() {
         try {
             const res = await getComments(api, id)
             setPost(res.post)
+            commentsRef.current = res.comments
             setComments(res.comments)
             setError(null)
             commentsChanged({ postID: id, comments: res.comments })
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         }
     }, [api, id])
 
@@ -325,7 +322,9 @@ export default function PostScreen() {
         if (compose === "1" && post) input.current?.focus()
     }, [compose, post])
 
-    function changed(next: FeedComment[]) {
+    function changed(change: (prev: FeedComment[]) => FeedComment[]) {
+        const next = change(commentsRef.current)
+        commentsRef.current = next
         setComments(next)
         if (id) commentsChanged({ postID: id, comments: next })
     }
@@ -344,12 +343,12 @@ export default function PostScreen() {
             )
             setDraft("")
             clear()
-            changed([...comments, comment])
+            changed((prev) => [...prev, comment])
             requestAnimationFrame(() =>
                 scroll.current?.scrollToEnd({ animated: true })
             )
         } catch (err) {
-            setSendError(messageFor(err))
+            setSendError(errorMessage(err))
         } finally {
             setSending(false)
         }
@@ -379,9 +378,11 @@ export default function PostScreen() {
         commentID: string,
         likes: Pick<FeedComment, "likeCount" | "likedByMe">
     ) {
-        setComments((prev) =>
-            prev.map((o) => (o.id === commentID ? { ...o, ...likes } : o))
+        const next = commentsRef.current.map((o) =>
+            o.id === commentID ? { ...o, ...likes } : o
         )
+        commentsRef.current = next
+        setComments(next)
     }
 
     // The feeds behind aren't told: they don't show comments' hearts, and this
@@ -477,8 +478,8 @@ export default function PostScreen() {
                                                     c,
                                                     user?.userID,
                                                     () =>
-                                                        changed(
-                                                            comments.filter(
+                                                        changed((prev) =>
+                                                            prev.filter(
                                                                 (o) =>
                                                                     o.id !==
                                                                     c.id

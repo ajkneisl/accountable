@@ -7,20 +7,21 @@ import { useEffect, useState } from "react"
 import { useAtomValue } from "jotai"
 import { Link } from "react-router-dom"
 import {
-    ApiError,
     type AdminReport,
-    type ReportAction,
-    type ReportResolution,
     avatarUrl,
     deleteUserAsAdmin,
+    errorMessages,
     getReportPicture,
     listReports,
+    type ReportAction,
+    type ReportResolution,
     resolveReport,
     useApi
 } from "@shared/index"
 import { useSignOut, userAtom } from "../../auth"
 import { LogoLink } from "../common/primitives"
-import { FormErrors, errorMessages, inputClass } from "../auth/AuthCard"
+import { FormErrors, inputClass } from "../auth/AuthCard"
+import { lostAccess } from "./access"
 import { FeedbackQueue } from "./FeedbackQueue"
 import { MfaGate } from "./MfaGate"
 import { Overview } from "./Overview"
@@ -33,10 +34,6 @@ const SECTION_LABEL: Record<Section, string> = {
     reports: "Reports",
     feedback: "Feedback"
 }
-
-/** The server refused an admin request: the session's two-factor code has run out. */
-const lostAccess = (err: unknown) =>
-    err instanceof ApiError && err.status === 403
 
 type View = "open" | "resolved"
 

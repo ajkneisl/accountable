@@ -1,9 +1,8 @@
 import { useState, type SubmitEvent } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { resetPassword, useApi } from "@shared/index"
+import { errorMessages, resetPassword, useApi } from "@shared/index"
 import {
     AuthCard,
-    errorMessages,
     FormErrors,
     labelClass,
     PasswordInput

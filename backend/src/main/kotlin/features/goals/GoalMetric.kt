@@ -12,6 +12,7 @@ import integrations.LeetCodeTable
 import integrations.ScreenTimeTable
 import integrations.api.IntegrationTable
 import integrations.api.integrationsFor
+import integrations.api.startOfDay
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -197,7 +198,9 @@ fun Map<Long, Long>.weekOf(weekStart: Long, zone: ZoneId): List<Long> {
 /**
  * Per-day value of [goal]'s metric in [start, end) over only the workouts that count toward it, if
  * [goal] [filtersWorkouts]; null otherwise: the count of qualifying workouts for a workouts goal, or
- * their calories for a calories goal. Must run inside a transaction.
+ * their calories for a calories goal. Days are the user's current ones, worked out from when each
+ * workout happened: its stored `day_start` is from whatever timezone they were in when it was added.
+ * Must run inside a transaction.
  */
 private fun qualifyingWorkoutsByDay(
     userID: UUID,
@@ -208,19 +211,20 @@ private fun qualifyingWorkoutsByDay(
     if (!goal.filtersWorkouts) return null
     val minMinutes = goal.minWorkoutMin.takeIf { goal.metric == "workouts" }
     val types = goal.workoutTypes
+    val zone = zoneOf(userID)
     return AppleFitnessWorkouts.selectAll()
         .where {
             var condition =
                 (AppleFitnessWorkouts.userID eq userID) and
-                    (AppleFitnessWorkouts.dayStart greaterEq start) and
-                    (AppleFitnessWorkouts.dayStart less end)
+                    (AppleFitnessWorkouts.happenedAt greaterEq start) and
+                    (AppleFitnessWorkouts.happenedAt less end)
             if (minMinutes != null) {
                 condition = condition and (AppleFitnessWorkouts.durationMin greaterEq minMinutes)
             }
             if (types != null) condition = condition and (AppleFitnessWorkouts.type inList types)
             condition
         }
-        .groupBy { it[AppleFitnessWorkouts.dayStart] }
+        .groupBy { startOfDay(it[AppleFitnessWorkouts.happenedAt], zone) }
         .mapValues { (_, rows) ->
             if (goal.metric == "calories") rows.sumOf { it[AppleFitnessWorkouts.calories] }
             else rows.size.toLong()

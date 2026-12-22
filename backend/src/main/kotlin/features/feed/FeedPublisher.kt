@@ -1,6 +1,7 @@
 package features.feed
 
 import api.suspendTransaction
+import api.toUUIDOrNull
 import features.competition.competitionsFor
 import features.competition.goalsForCompetition
 import features.goals.GoalDefinition
@@ -290,7 +291,7 @@ suspend fun workoutOfPost(userID: UUID, postID: UUID): UUID? = suspendTransactio
 internal fun workoutOfKey(postKey: String): UUID? =
     postKey
         .takeIf { it.startsWith(WORKOUT_KEY) }
-        ?.let { runCatching { UUID.fromString(it.removePrefix(WORKOUT_KEY)) }.getOrNull() }
+        ?.let { it.removePrefix(WORKOUT_KEY).toUUIDOrNull() }
 
 /** Works out where goals stood on a given day, reading each metric's window only once. */
 private class GoalEvaluator(val userID: UUID, val zone: ZoneId, val now: Long) {

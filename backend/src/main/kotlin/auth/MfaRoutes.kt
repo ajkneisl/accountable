@@ -21,7 +21,7 @@ private fun ApplicationCall.session(): Pair<UUID, Payload> {
     if (principal.payload.getClaim(JwtConfig.SCOPE_CLAIM).asString() != null) {
         Error.forbidden("not available with this token")
     }
-    val id = principal.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val id = userID()
     return id to principal.payload
 }
 

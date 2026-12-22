@@ -3,8 +3,6 @@ package auth
 import api.Error
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -12,7 +10,6 @@ import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
-import java.util.UUID
 import kotlinx.serialization.Serializable
 
 /**
@@ -104,8 +101,7 @@ private val USER_LOGOUT_ROUTE: suspend RoutingContext.() -> Unit = {
  * The signed-in user's billboard link token, created on first use.
  */
 private val DISPLAY_TOKEN_ROUTE: suspend RoutingContext.() -> Unit = {
-    val userID =
-        call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val userID = call.userID()
     call.respond(DisplayTokenResponse(Auth.displayToken(userID)))
 }
 
@@ -197,8 +193,7 @@ data class ConnectIdentityRequest(
  * Connect an Apple or Google account to the signed-in account, to sign in with from now on.
  */
 private val CONNECT_IDENTITY_ROUTE: suspend RoutingContext.() -> Unit = {
-    val userID =
-        call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val userID = call.userID()
     val req = call.receive<ConnectIdentityRequest>()
     SocialAuth.connect(userID, req.provider, req.idToken, req.authorizationCode)
     call.respond(HttpStatusCode.NoContent)
@@ -210,8 +205,7 @@ private val CONNECT_IDENTITY_ROUTE: suspend RoutingContext.() -> Unit = {
  * Disconnect Apple or Google from the signed-in account, unless it's their only way to sign in.
  */
 private val DISCONNECT_IDENTITY_ROUTE: suspend RoutingContext.() -> Unit = {
-    val userID =
-        call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
+    val userID = call.userID()
     val provider =
         call.parameters["provider"]?.let { name -> SignInProvider.entries.find { it.name.equals(name, true) } }
             ?: Error.notFound("sign-in method")
@@ -224,13 +218,13 @@ fun Route.authRoutes() {
         // POST /api/auth/register
         post("/register", USER_REGISTER_ROUTE)
 
-        // POST /api/auth/register
+        // POST /api/auth/login
         post("/login", USER_LOGIN_ROUTE)
 
         // POST /api/auth/refresh
         post("/refresh", USER_REFRESH_ROUTE)
 
-        // POST /api/auht/logout
+        // POST /api/auth/logout
         post("/logout", USER_LOGOUT_ROUTE)
 
         // POST /api/auth/social

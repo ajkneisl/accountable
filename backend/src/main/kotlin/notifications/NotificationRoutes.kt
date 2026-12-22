@@ -1,11 +1,9 @@
 package notifications
 
 import api.Error
+import auth.userID
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -92,9 +90,6 @@ private suspend fun settingsFor(userID: UUID): NotificationSettings {
     val off = optOutsFor(userID)
     return NotificationSettings(NotificationKind.entries.associateWith { it !in off })
 }
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 fun Route.notificationRoutes() {
     route("/notifications") {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { useAtom, useAtomValue } from "jotai"
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom"
-import { ApiError, getSelf, syncTimezone, useApi } from "@shared/index"
+import { getSelf, syncTimezone, useApi } from "@shared/index"
 import { isDisplaySession, tokenStore, userAtom } from "./auth"
 import { Footer } from "./features/common/Footer"
 import Landing from "./features/landing"
@@ -58,21 +58,14 @@ function App() {
     const [hydrating, setHydrating] = useState(() => tokenStore.hasSession())
 
     // Restore the session from the stored tokens on first load. An expired access
-    // token is refreshed inside `getSelf`; only a rejected session clears them, so
+    // token is refreshed inside `getSelf`, which clears them if the server rejects
+    // the session. Any other failure leaves them alone, so
     // a display that boots while the backend is down can still recover on reload.
     useEffect(() => {
         if (!hydrating) return
         let cancelled = false
         getSelf(api)
-            .catch((err) => {
-                if (
-                    err instanceof ApiError &&
-                    err.status === 401 &&
-                    !isDisplaySession
-                )
-                    tokenStore.clear()
-                return null
-            })
+            .catch(() => null)
             .then((me) => {
                 if (cancelled) return
                 setUser(me)

@@ -1,19 +1,11 @@
 package integrations
 
-import api.suspendTransaction
-import integrations.api.Integration
-import integrations.api.IntegrationRecord
 import integrations.api.IntegrationTable
-import integrations.api.UserIntegrations
 import integrations.api.startOfDay
 import java.util.UUID
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.insertIgnore
-import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.upsert
 import user.zoneOf
 
 /**
@@ -25,67 +17,9 @@ object ScreenTimeTable : IntegrationTable("integrations_screen_time") {
     val minutes = long("minutes")
 }
 
-object ScreenTime : Integration<ScreenTime.ScreenTimeData> {
-    override val name = "screen_time"
-    override val table = ScreenTimeTable
-
-    /** Placeholder externalID; like [AppleSleep], screen time has no upstream account to link. */
-    const val SCREEN_TIME_SOURCE = "apple_screen_time"
-
-    /** There's no upstream to pull from — the phone pushes totals — so this reads what's stored. */
-    override suspend fun pullData(userID: UUID, date: Long): ScreenTimeData {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return getDay(userID, dayStart)?.data ?: ScreenTimeData(date = dayStart, minutes = 0)
-    }
-
-    /**
-     * Nothing to fetch, so a "refresh" only makes sure the day has a row and never overwrites an
-     * imported total — the 11pm sweep and the integration GET route both call this.
-     */
-    override suspend fun refresh(userID: UUID, date: Long): IntegrationRecord<ScreenTimeData> {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        suspendTransaction {
-            ScreenTimeTable.insertIgnore {
-                it[ScreenTimeTable.userID] = userID
-                it[ScreenTimeTable.date] = dayStart
-                it[ScreenTimeTable.minutes] = 0
-            }
-        }
-        return getDay(userID, dayStart)!!
-    }
-
-    override suspend fun getDay(userID: UUID, date: Long): IntegrationRecord<ScreenTimeData>? {
-        val dayStart = startOfDay(date, zoneOf(userID))
-        return suspendTransaction {
-            ScreenTimeTable.selectAll()
-                .where { (ScreenTimeTable.userID eq userID) and (ScreenTimeTable.date eq dayStart) }
-                .limit(1)
-                .firstOrNull()
-                ?.let {
-                    IntegrationRecord(
-                        data =
-                            ScreenTimeData(
-                                date = it[ScreenTimeTable.date],
-                                minutes = it[ScreenTimeTable.minutes],
-                            ),
-                        fetchedAt = it[ScreenTimeTable.fetchedAt],
-                    )
-                }
-        }
-    }
-
-    override suspend fun history(userID: UUID, since: Long): List<ScreenTimeData> =
-        suspendTransaction {
-            ScreenTimeTable.selectAll()
-                .where { (ScreenTimeTable.userID eq userID) and (ScreenTimeTable.date greaterEq since) }
-                .orderBy(ScreenTimeTable.date, SortOrder.DESC)
-                .map {
-                    ScreenTimeData(
-                        date = it[ScreenTimeTable.date],
-                        minutes = it[ScreenTimeTable.minutes],
-                    )
-                }
-        }
+object ScreenTime :
+    DailyTotal<ScreenTime.ScreenTimeData>("screen_time", ScreenTimeTable, ScreenTimeTable.minutes, account = "apple_screen_time") {
+    override fun dayOf(date: Long, total: Long) = ScreenTimeData(date, total)
 
     @Serializable
     @SerialName("screen_time")
@@ -112,38 +46,9 @@ data class ImportedScreenTimeDay(
  * Returns how many days' totals changed, so a re-send reports 0.
  */
 suspend fun importScreenTime(userID: UUID, days: List<ImportedScreenTimeDay>): Int {
-    if (days.isEmpty()) return 0
     val zone = zoneOf(userID)
     // Each posted day is already a total so far, so a repeat of a day keeps the larger one.
-    val posted =
-        days.groupBy { startOfDay(it.day, zone) }.mapValues { (_, d) -> d.maxOf { it.minutes } }
-    val now = System.currentTimeMillis()
-    val today = startOfDay(now, zone)
-    return suspendTransaction {
-        val stored =
-            ScreenTimeTable.selectAll()
-                .where {
-                    (ScreenTimeTable.userID eq userID) and (ScreenTimeTable.date inList posted.keys)
-                }
-                .associate { it[ScreenTimeTable.date] to it[ScreenTimeTable.minutes] }
-        val changed =
-            posted.filter { (day, minutes) ->
-                val current = stored[day] ?: return@filter true
-                if (day == today) minutes != current else minutes > current
-            }
-        UserIntegrations.upsert {
-            it[UserIntegrations.userID] = userID
-            it[UserIntegrations.integration] = ScreenTime.name
-            it[UserIntegrations.externalID] = ScreenTime.SCREEN_TIME_SOURCE
-        }
-        changed.forEach { (day, minutes) ->
-            ScreenTimeTable.upsert {
-                it[ScreenTimeTable.userID] = userID
-                it[ScreenTimeTable.date] = day
-                it[ScreenTimeTable.minutes] = minutes
-                it[ScreenTimeTable.fetchedAt] = now
-            }
-        }
-        changed.size
-    }
+    val byDay = days.groupBy { startOfDay(it.day, zone) }.mapValues { (_, d) -> d.maxOf { it.minutes } }
+    val today = startOfDay(System.currentTimeMillis(), zone)
+    return ScreenTime.store(userID, byDay) { day, stored, posted -> day == today || posted > stored }
 }

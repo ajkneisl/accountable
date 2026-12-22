@@ -5,13 +5,13 @@
 import { useEffect, useState } from "react"
 import { Pressable, Text, TextInput, View } from "react-native"
 import {
-    ApiError,
     type CompetitionSummary,
+    errorMessages,
     type FeedPost,
+    getStatusMentionable,
     MAX_STATUS,
     MAX_STATUS_PHOTOS,
     type MentionableResponse,
-    getStatusMentionable,
     postStatus,
     useApi
 } from "@shared/index"
@@ -105,11 +105,7 @@ export function PostUpdateSheet({
             )
             onClose()
         } catch (err) {
-            setErrors(
-                err instanceof ApiError
-                    ? err.messages
-                    : ["Check your connection and try again."]
-            )
+            setErrors(errorMessages(err))
         } finally {
             setBusy(false)
         }

@@ -130,8 +130,16 @@ async function writeKey(key: string, value: string | null): Promise<void> {
     }
 }
 
+/**
+ * Counts up each time the link is dropped. An import begun before that can still
+ * finish after it, and mustn't record its progress for whoever links next.
+ */
+let linkGeneration = 0
+
 /** Drop the device's Apple Health link, e.g. on sign-out so the next account starts fresh. */
 export async function forgetAppleHealth(): Promise<void> {
+    linkGeneration++
+    running = null
     await disableBackgroundSync().catch(() => {})
     await Promise.all([
         // Explicitly off, so the HealthKit permission fallback doesn't reconnect.
@@ -154,6 +162,7 @@ async function importSince(
     from: number | null,
     now: number
 ): Promise<boolean> {
+    const generation = linkGeneration
     const since = from === null ? now - BACKFILL_MS : from - OVERLAP_MS
     const imported = await syncAppleHealthWorkouts(api, since)
     // A server that doesn't take deletions yet mustn't fail the rest. The
@@ -162,7 +171,8 @@ async function importSince(
         api,
         await readKey(WORKOUT_ANCHOR_KEY)
     ).catch(() => null)
-    if (deletions?.anchor) await writeKey(WORKOUT_ANCHOR_KEY, deletions.anchor)
+    if (deletions?.anchor && generation === linkGeneration)
+        await writeKey(WORKOUT_ANCHOR_KEY, deletions.anchor)
     const [sleepSynced, stepsSynced, distanceSynced] = await Promise.all([
         readKey(SLEEP_SYNC_KEY),
         readKey(STEPS_SYNC_KEY),
@@ -178,6 +188,7 @@ async function importSince(
         api,
         sinceLast(distanceSynced)
     ).catch(() => null)
+    if (generation !== linkGeneration) return false
     await Promise.all([
         writeKey(LAST_SYNC_KEY, String(now)),
         writeKey(SLEEP_SYNC_KEY, String(now)),
@@ -285,10 +296,13 @@ export function AppleHealthProvider({ children }: { children: ReactNode }) {
             if (isSyncRunning(inFlight.current)) return
             const now = Date.now()
             inFlight.current = now
+            const generation = linkGeneration
             setSyncing(true)
             setError(null)
             try {
                 const changed = await importOnce(api, from, now)
+                // Disconnected meanwhile: there's no link for it to be the last sync of.
+                if (generation !== linkGeneration) return
                 setLastSync(now)
                 lastSyncRef.current = now
                 if (changed) reload()

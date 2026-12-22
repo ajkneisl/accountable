@@ -1,6 +1,6 @@
 package features.dashboard
 
-import api.Error
+import auth.userID
 import features.competition.CompetitionDetailResponse
 import features.competition.CompetitionSummary
 import features.competition.competitionDetailView
@@ -17,10 +17,7 @@ import integrations.WorkoutResponse
 import integrations.api.IntegrationStatus
 import integrations.api.integrationsView
 import integrations.workoutsForDay
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
@@ -95,9 +92,6 @@ private val DASHBOARD_ROUTE: suspend RoutingContext.() -> Unit = {
 
 /** Matches the dashboard's last-14-days streak strip. */
 private const val HISTORY_DAYS = 14
-
-private fun ApplicationCall.userID(): UUID =
-    principal<JWTPrincipal>()!!.subject?.let(UUID::fromString) ?: Error.text("invalid token")
 
 fun Route.dashboardRoutes() {
     authenticate("jwt") { get("/dashboard", DASHBOARD_ROUTE) }

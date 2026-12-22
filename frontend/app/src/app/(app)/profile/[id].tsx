@@ -14,7 +14,7 @@ import { Pressable, Switch, Text, View } from "react-native"
 import { useLocalSearchParams } from "expo-router"
 import { useAtom } from "jotai"
 import {
-    ApiError,
+    errorMessage,
     getProfile,
     type Profile,
     updateProfileGoals,
@@ -51,12 +51,6 @@ const JOINED_FMT = new Intl.DateTimeFormat(undefined, {
     day: "numeric"
 })
 
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
-}
-
 export default function ProfileScreen() {
     const { id } = useLocalSearchParams<{ id: string }>()
     const api = useApi()
@@ -81,7 +75,7 @@ export default function ProfileScreen() {
             setProfile(await getProfile(api, id))
             setError(null)
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setLoading(false)
         }
@@ -117,7 +111,7 @@ export default function ProfileScreen() {
             if (user) setUser({ ...user, profileGoals: on })
         } catch (err) {
             setProfile((p) => (p ? { ...p, showsGoals: !on } : p))
-            setGoalsError(messageFor(err))
+            setGoalsError(errorMessage(err))
         }
     }
 

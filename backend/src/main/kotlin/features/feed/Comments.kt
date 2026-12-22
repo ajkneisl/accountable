@@ -110,7 +110,10 @@ data class FeedComment(
 /** Everyone the viewer may mention in a comment on a card, by username. */
 @Serializable data class MentionableResponse(val people: List<FeedActor>)
 
-/** What [addComment] did, for its notifications. */
+/**
+ * What [addComment] did, for its notifications. [earlierAuthors] are those who commented on the card
+ * before and can see the new comment.
+ */
 data class AddedComment(
     val comment: FeedComment,
     val postActor: UUID,
@@ -306,6 +309,11 @@ suspend fun addComment(
                 earlier to photoIDs
             }
         }
+    // Someone who has since lost sight of the card, or never could see [viewer], can't read this
+    // comment, so they mustn't be sent it either.
+    val seen = seenBy(viewer)
+    val notified =
+        (earlier - viewer).filter { (viewer == actor || it in seen) && canSee(it, postID) }.toSet()
     return AddedComment(
         FeedComment(
             id.toString(),
@@ -317,7 +325,7 @@ suspend fun addComment(
             photoIDs = photoIDs,
         ),
         actor,
-        earlier - viewer,
+        notified,
         mentioned.map { it.id }.toSet(),
     )
 }

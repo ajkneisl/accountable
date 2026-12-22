@@ -2,6 +2,8 @@ package features.moderation
 
 import api.Error
 import api.suspendTransaction
+import api.toUUIDOrNull
+import api.webUrl
 import email.Email
 import email.Mail
 import features.competition.shareACompetition
@@ -228,7 +230,7 @@ suspend fun reportWorkoutPhoto(reporterID: UUID, postID: UUID, details: String?)
     val (actorID, detail) = requireVisible(reporterID, postID)
     if (actorID == reporterID) Error.text("you can't report yourself")
     val photoID =
-        (detail as? WorkoutDetail)?.photoID?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        (detail as? WorkoutDetail)?.photoID?.toUUIDOrNull()
             ?: Error.text("that update has no photo")
     val actor = findUserByID(actorID) ?: Error.notFound("user")
     fileReport(reporterID, actor, ReportReason.WORKOUT_PHOTO, Snapshot(photoID = photoID), tidyDetails(details))
@@ -268,7 +270,7 @@ suspend fun reportStatus(reporterID: UUID, postID: UUID, details: String?) {
         Snapshot(
             postID = postID,
             postText = status.text,
-            photoIDs = status.photoIDs.mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() },
+            photoIDs = status.photoIDs.mapNotNull { it.toUUIDOrNull() },
         ),
         tidyDetails(details),
     )
@@ -374,7 +376,6 @@ private fun notifyModerators(
             ReportReason.POST -> "update"
             ReportReason.CAPTION -> "workout caption"
         }
-    val webUrl = (System.getenv("WEB_URL") ?: "https://beacc.app").trimEnd('/')
     val lines = buildList {
         add("${reported.username} (${reported.id}) was reported for their $what.")
         add("")

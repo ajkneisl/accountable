@@ -9,10 +9,10 @@ import { Pressable, Share, Text, View } from "react-native"
 import { router, useLocalSearchParams } from "expo-router"
 import { useAtomValue } from "jotai"
 import {
-    ApiError,
     type CompetitionDetail,
     type CompetitionMember,
     deleteCompetition,
+    errorMessage,
     getCompetition,
     leaveCompetition,
     removeCompetitionMember,
@@ -51,12 +51,6 @@ const DATE_FMT = new Intl.DateTimeFormat(undefined, {
     year: "numeric"
 })
 
-function messageFor(err: unknown): string {
-    if (err instanceof ApiError) return err.messages.join(", ")
-    if (err instanceof Error) return err.message
-    return "Something went wrong"
-}
-
 function RenameSheet({
     current,
     onClose,
@@ -82,7 +76,7 @@ function RenameSheet({
             await onSave(trimmed)
             onClose()
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
             setBusy(false)
         }
     }
@@ -148,7 +142,7 @@ function EmojiSheet({
             await onSave(trimmed)
             onClose()
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
             setBusy(false)
         }
     }
@@ -209,7 +203,7 @@ export default function CompetitionSettings() {
         try {
             setDetail(await getCompetition(api, id))
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setLoading(false)
         }
@@ -230,7 +224,7 @@ export default function CompetitionSettings() {
             await load()
             reload()
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
         } finally {
             setBusy(false)
         }
@@ -397,7 +391,7 @@ export default function CompetitionSettings() {
             reload()
             router.dismissTo("/competitions")
         } catch (err) {
-            setError(messageFor(err))
+            setError(errorMessage(err))
             setBusy(false)
         }
     }

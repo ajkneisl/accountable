@@ -2,6 +2,8 @@ package user
 
 import api.Cache
 import api.Error
+import api.toUUIDOrNull
+import auth.userID
 import features.competition.competitionsFor
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -9,8 +11,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.jwt.JWTPrincipal
-import io.ktor.server.auth.principal
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -108,7 +108,9 @@ private fun decode(bytes: ByteArray): BufferedImage? {
         val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
         try {
             reader.input = input
-            val pixels = reader.getWidth(0).toLong() * reader.getHeight(0)
+            // A damaged header is as good as no image.
+            val pixels =
+                runCatching { reader.getWidth(0).toLong() * reader.getHeight(0) }.getOrNull() ?: return null
             if (pixels > MAX_PIXELS) Error.text("picture is too large")
             return runCatching { reader.read(0) }.getOrNull()
         } finally {
@@ -205,8 +207,7 @@ fun Route.avatarRoutes() {
     authenticate("jwt") {
         // PUT /api/user/avatar: multipart with the picture as its file.
         put("/user/avatar") {
-            val userID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
-                ?: Error.text("invalid token")
+            val userID = call.userID()
 
             val jpeg = call.receivePictureJpeg()
             val version = System.currentTimeMillis()
@@ -217,8 +218,7 @@ fun Route.avatarRoutes() {
         }
 
         delete("/user/avatar") {
-            val userID = call.principal<JWTPrincipal>()!!.subject?.let(UUID::fromString)
-                ?: Error.text("invalid token")
+            val userID = call.userID()
 
             if (!setAvatarVersion(userID, null)) Error.notFound("user")
             withContext(Dispatchers.IO) { Images.storage.delete(ImageKind.AVATAR, userID) }
@@ -244,7 +244,7 @@ fun Route.avatarRoutes() {
  * than the JSON API's 400: it's an image URL.
  */
 private suspend fun RoutingCall.respondImage(kind: ImageKind, immutable: Boolean = false) {
-    val id = parameters["id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    val id = parameters["id"]?.toUUIDOrNull()
     val jpeg = id?.let { withContext(Dispatchers.IO) { Images.storage.get(kind, it) } }
     if (jpeg == null) {
         respond(HttpStatusCode.NotFound)
