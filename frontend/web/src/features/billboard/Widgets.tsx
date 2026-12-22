@@ -13,7 +13,7 @@ import { CheckDot, Placeholder } from "./components/primitives"
 import { loadCompetition, loadGoals } from "./data"
 import { daysDone, goalKey, streakText } from "./format"
 import { HABIT_DAYS, HABIT_PALETTE, HABIT_WEEKS, fitBands } from "./grid"
-import { useElementSize, useLive } from "./hooks"
+import { useElementSize, useLive, useViewport } from "./hooks"
 
 /** Columns × rows that keep [n] goal cards close to the screen's shape. */
 function gridShape(n: number) {
@@ -92,52 +92,101 @@ const HABIT_HEAD_GAP = 1
 /** Card content narrower than this, in em, starts cutting habit names short. */
 const HABIT_ROOM = 22
 
+/** A header set beside its heatmap: its width and the space after it, in em. */
+const HABIT_SIDE = 17
+const HABIT_SIDE_GAP = 2
+
+/** The smallest cell, in px, worth keeping a year in one strip for. */
+const MIN_STRIP_CELL = 6
+
+/** Landscape screens narrower than this, in px, keep each year in one strip. */
+const STRIP_BELOW = 1440
+
+/** Whether a screen this size shows a year as one horizontal strip. */
+function prefersStrips({ width, height }: { width: number; height: number }) {
+    return width > height && width < STRIP_BELOW
+}
+
+/** How habit cards are laid out: [side] sets the header beside the heatmap. */
+interface HabitLayout {
+    cols: number
+    side: boolean
+    wrap: boolean
+}
+
 /**
- * Columns for [n] habit cards in a [width] × [height] box, chosen so the
- * heatmap cells come out as large as they can once each year is wrapped to
- * suit its card. Cards too narrow for their names count for less.
+ * The layout for [n] habit cards in a [width] × [height] box, chosen so the
+ * heatmap cells come out as large as they can. Cards too narrow for their names
+ * count for less. With [strips] each year stays in one horizontal strip, unless
+ * there are so many habits that its cells would be too small to read.
  */
-function habitCols(n: number, width: number, height: number, em: number) {
-    let best = 1
+function habitLayout(
+    n: number,
+    width: number,
+    height: number,
+    em: number,
+    strips: boolean
+): HabitLayout {
+    let best: HabitLayout = { cols: 1, side: false, wrap: !strips }
     let bestScore = 0
+    let bestCell = 0
     for (let cols = 1; cols <= n; cols++) {
         const rows = Math.ceil(n / cols)
         const w =
             (width - (cols - 1) * HABIT_GAP * em) / cols - 2 * HABIT_PAD * em
         const h =
-            (height - (rows - 1) * HABIT_GAP * em) / rows -
-            2 * HABIT_PAD * em -
-            (HABIT_HEAD + HABIT_HEAD_GAP) * em
-        const { cell } = fitBands(HABIT_WEEKS, w, h)
-        const score = cell * Math.min(1, w / (HABIT_ROOM * em))
-        if (score > bestScore * 1.02) {
-            best = cols
-            bestScore = score
+            (height - (rows - 1) * HABIT_GAP * em) / rows - 2 * HABIT_PAD * em
+        for (const side of strips ? [false, true] : [false]) {
+            const { cell } = fitBands(
+                HABIT_WEEKS,
+                side ? w - (HABIT_SIDE + HABIT_SIDE_GAP) * em : w,
+                side ? h : h - (HABIT_HEAD + HABIT_HEAD_GAP) * em,
+                strips ? 1 : undefined
+            )
+            const score = cell * Math.min(1, w / (HABIT_ROOM * em))
+            if (score > bestScore * 1.02) {
+                best = { cols, side, wrap: !strips }
+                bestScore = score
+                bestCell = cell
+            }
         }
     }
+    // Zero until the box has been measured.
+    if (strips && width > 0 && bestCell < MIN_STRIP_CELL)
+        return habitLayout(n, width, height, em, false)
     return best
 }
 
-/** One habit as a large card: name and stats on top, heatmap filling the rest. */
+/** One habit as a large card: name and stats on top or at the side, heatmap filling the rest. */
 function HabitTile({
     habit,
     start,
-    today
+    today,
+    side,
+    wrap
 }: {
     habit: Habit
     start: string
     today: string
+    side: boolean
+    wrap: boolean
 }) {
     const palette = HABIT_PALETTE[habit.color]
     return (
         <div
-            className="card flex h-full min-h-0 flex-col"
-            style={{ padding: `${HABIT_PAD}em`, gap: `${HABIT_HEAD_GAP}em` }}
+            className={`card flex h-full min-h-0 ${side ? "items-center" : "flex-col"}`}
+            style={{
+                padding: `${HABIT_PAD}em`,
+                gap: `${side ? HABIT_SIDE_GAP : HABIT_HEAD_GAP}em`
+            }}
         >
             {/* One height with or without a streak, so heatmaps line up. */}
             <div
                 className="flex shrink-0 items-center gap-[1em]"
-                style={{ height: `${HABIT_HEAD}em` }}
+                style={{
+                    height: side ? undefined : `${HABIT_HEAD}em`,
+                    width: side ? `${HABIT_SIDE}em` : undefined
+                }}
             >
                 <CheckDot
                     done={habit.done.at(-1) ?? false}
@@ -146,7 +195,9 @@ function HabitTile({
                     size="2.6em"
                 />
                 <div className="min-w-0 flex-1">
-                    <div className="truncate text-[1.6em] font-semibold leading-tight tracking-[-0.01em]">
+                    <div
+                        className={`text-[1.6em] font-semibold leading-tight tracking-[-0.01em] ${side ? "line-clamp-2" : "truncate"}`}
+                    >
                         {habit.name}
                     </div>
                     <div className="mono truncate text-[0.95em] text-ink-3">
@@ -169,19 +220,22 @@ function HabitTile({
                     </div>
                 )}
             </div>
-            <div className="min-h-0 flex-1">
+            <div
+                className={`min-h-0 min-w-0 flex-1 ${side ? "h-full" : ""}`}
+            >
                 <Heatmap
                     start={start}
                     today={today}
                     done={habit.done}
                     fill={palette.fill}
+                    wrap={wrap}
                 />
             </div>
         </div>
     )
 }
 
-/** Habit cards tiled to fill their box, in whatever column count makes them largest. */
+/** Habit cards tiled to fill their box, in whatever layout makes them largest. */
 function HabitsGrid({
     habits,
     start,
@@ -192,13 +246,19 @@ function HabitsGrid({
     today: string
 }) {
     const [ref, { width, height }] = useElementSize<HTMLDivElement>()
-    // WidgetFrame's base size, clamp(12px, 1.75vmin, 56px). The grid fills the
-    // frame, so a window resize re-renders this through the size observer.
+    const viewport = useViewport()
+    // WidgetFrame's base size, clamp(12px, 1.75vmin, 56px).
     const em = Math.min(
         56,
-        Math.max(12, 0.0175 * Math.min(window.innerWidth, window.innerHeight))
+        Math.max(12, 0.0175 * Math.min(viewport.width, viewport.height))
     )
-    const cols = habitCols(habits.length, width, height, em)
+    const { cols, side, wrap } = habitLayout(
+        habits.length,
+        width,
+        height,
+        em,
+        prefersStrips(viewport)
+    )
     const { grid, item } = tiling(habits.length, cols)
     return (
         <div
@@ -212,7 +272,13 @@ function HabitsGrid({
                     className="min-h-0 min-w-0"
                     style={item(i)}
                 >
-                    <HabitTile habit={habit} start={start} today={today} />
+                    <HabitTile
+                        habit={habit}
+                        start={start}
+                        today={today}
+                        side={side}
+                        wrap={wrap}
+                    />
                 </div>
             ))}
         </div>
@@ -256,6 +322,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function HabitWidget() {
     const api = useApi()
     const { id } = useParams()
+    const wrap = !prefersStrips(useViewport())
     const live = useLive("habits", () => listHabits(api, HABIT_DAYS))
     const find = (data: NonNullable<typeof live.data>) =>
         data.habits.find((h) => h.id === id)
@@ -306,6 +373,7 @@ export function HabitWidget() {
                                 today={data.today}
                                 done={habit.done}
                                 fill={palette.fill}
+                                wrap={wrap}
                             />
                         </div>
                     </div>

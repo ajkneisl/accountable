@@ -15,6 +15,7 @@ import {
     GAP_RATIO,
     HABIT_WEEKS,
     LABEL_RATIO,
+    MAX_BANDS,
     buildGrid,
     fitBands,
     monthLabel,
@@ -36,7 +37,8 @@ export function Heatmap({
     done,
     fill,
     cell,
-    weeks = HABIT_WEEKS
+    weeks = HABIT_WEEKS,
+    wrap = true
 }: {
     start: string
     today: string
@@ -45,6 +47,8 @@ export function Heatmap({
     /** Smallest cell size in px; omit to fit the grid to its container. */
     cell?: number
     weeks?: number
+    /** Fit mode: whether the year may wrap into bands, or stays one strip. */
+    wrap?: boolean
 }) {
     const [ref, { width, height }] = useElementSize<HTMLDivElement>()
     const fit = cell === undefined
@@ -56,7 +60,7 @@ export function Heatmap({
     // Labels scale with the cells full screen, but stay small print on a card.
     let labelSize: number
     if (fit) {
-        const best = fitBands(weeks, width, height)
+        const best = fitBands(weeks, width, height, wrap ? MAX_BANDS : 1)
         bands = best.bands
         cols = best.cols
         // Whole pixels, so every gap comes out the same.

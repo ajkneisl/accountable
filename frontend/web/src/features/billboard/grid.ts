@@ -69,20 +69,21 @@ export const LABEL_RATIO = 1.4
 export const DAY_RATIO = 1.8
 
 /** Most bands a heatmap is wrapped into; more than this stops reading as a year. */
-const MAX_BANDS = 4
+export const MAX_BANDS = 4
 
 /**
  * How to fit [weeks] into a [width] × [height] box with the largest cells: a
  * year is a long thin strip, so in a box that isn't, it's wrapped like text into
- * stacked bands of `cols` weeks. `cell` is the (fractional) cell size in px.
+ * up to [maxBands] stacked bands of `cols` weeks. `cell` is the (fractional) cell size in px.
  */
 export function fitBands(
     weeks: number,
     width: number,
-    height: number
+    height: number,
+    maxBands = MAX_BANDS
 ): { bands: number; cols: number; cell: number } {
     let best = { bands: 1, cols: weeks, cell: 0 }
-    for (let bands = 1; bands <= MAX_BANDS; bands++) {
+    for (let bands = 1; bands <= maxBands; bands++) {
         const cols = Math.ceil(weeks / bands)
         const cell = Math.min(
             width / (DAY_RATIO + cols + cols * GAP_RATIO),

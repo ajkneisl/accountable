@@ -14,7 +14,9 @@ import {
     useApi,
     workoutPhotoUrl
 } from "@shared/index"
+import { useColors } from "../../theme"
 import { Sheet, SheetField } from "../../ui/Sheet"
+import { CameraIcon, PencilIcon } from "../../ui/icons"
 import { ErrorList, Input } from "../../ui/primitives"
 import { jpegUpload } from "../common/photo"
 import { reportCaption } from "./comments"
@@ -151,9 +153,36 @@ function CaptionSheet({
     )
 }
 
+/** On your own workout's card without a caption: a quiet box to add one. */
+function AddCaption({
+    canAddPhoto,
+    onPress
+}: {
+    canAddPhoto: boolean
+    onPress: () => void
+}) {
+    const colors = useColors()
+    const Icon = canAddPhoto ? CameraIcon : PencilIcon
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add a caption"
+            accessibilityHint={`Optional${canAddPhoto ? ", and can have a photo" : ""}. Your competitors see it on this update.`}
+            onPress={onPress}
+            className="flex-row items-center gap-2.5 rounded-[12px] border border-dashed border-line bg-bg-sunken px-3.5 py-3 active:opacity-70"
+        >
+            <Icon color={colors.ink2} size={18} />
+            <Text className="flex-1 text-[14px] font-medium text-ink-2">
+                Add a caption
+            </Text>
+            <Text className="text-[12px] text-ink-3">Optional</Text>
+        </Pressable>
+    )
+}
+
 /**
  * The photo and caption on a workout's card. On your own, pressing the caption
- * edits both, and without one there's a quiet prompt to add it; holding someone
+ * edits both, and without one there's a box to add it; holding someone
  * else's reports it.
  */
 export function WorkoutCaption({
@@ -189,31 +218,25 @@ export function WorkoutCaption({
                     onEdit={canAddPhoto ? () => setEditing(true) : undefined}
                 />
             )}
-            {mine ? (
+            {mine && !caption ? (
+                <AddCaption
+                    canAddPhoto={canAddPhoto}
+                    onPress={() => setEditing(true)}
+                />
+            ) : mine ? (
                 <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={caption ?? "Add a caption"}
                     accessibilityHint={
-                        caption
-                            ? canAddPhoto
-                                ? "Edits the caption and photo"
-                                : "Edits the caption"
-                            : canAddPhoto
-                              ? "Optional, and can have a photo. Your competitors see it on this update."
-                              : "Optional. Your competitors see it on this update."
+                        canAddPhoto
+                            ? "Edits the caption and photo"
+                            : "Edits the caption"
                     }
                     hitSlop={6}
                     onPress={() => setEditing(true)}
                     className="self-start active:opacity-60"
                 >
-                    <Text
-                        className={
-                            caption
-                                ? "text-[16px] leading-[22px] text-ink"
-                                : "text-[14px] font-medium text-ink-3"
-                        }
-                    >
-                        {caption ?? "Add a caption"}
+                    <Text className="text-[16px] leading-[22px] text-ink">
+                        {caption}
                     </Text>
                 </Pressable>
             ) : (

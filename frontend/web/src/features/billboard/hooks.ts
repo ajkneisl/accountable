@@ -85,6 +85,23 @@ export function useElementSize<T extends HTMLElement>() {
     return [ref, size] as const
 }
 
+/** The window's size, kept up to date as it changes. */
+export function useViewport() {
+    const read = () => ({
+        width: window.innerWidth,
+        height: window.innerHeight
+    })
+    const [size, setSize] = useState(read)
+
+    useEffect(() => {
+        const update = () => setSize(read())
+        window.addEventListener("resize", update)
+        return () => window.removeEventListener("resize", update)
+    }, [])
+
+    return size
+}
+
 /** True once the pointer and keyboard have been still for [ms]. */
 export function useIdle(ms = 3000): boolean {
     const [idle, setIdle] = useState(false)
