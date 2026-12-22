@@ -1,18 +1,41 @@
-// A workout's optional caption: the box it's written in, how it shows on the
-// card, and changing it there on your own, whether you logged the workout or
-// Apple Health or Health Connect recorded it.
+// What a workout's owner adds to it: an optional caption and, on one Apple
+// Health or Health Connect recorded, a photo. Both are written in one sheet
+// opened from the card. A workout logged by hand keeps its proof photo, so
+// there the sheet is only the caption.
 
 import { useState } from "react"
 import { Pressable, Text } from "react-native"
 import {
     ApiError,
     MAX_CAPTION,
+    removeFeedPostPhoto,
     setFeedPostCaption,
-    useApi
+    setFeedPostPhoto,
+    useApi,
+    workoutPhotoUrl
 } from "@shared/index"
 import { Sheet, SheetField } from "../../ui/Sheet"
 import { ErrorList, Input } from "../../ui/primitives"
+import { jpegUpload } from "../common/photo"
 import { reportCaption } from "./comments"
+import { PhotoField } from "./PhotoField"
+import { ProofPhoto } from "./WorkoutProof"
+
+/**
+ * [fromServer], or what was just saved over it: until the feed reloads, your
+ * card shows the change; after, whatever the server sends.
+ */
+function useSaved(fromServer: string | null) {
+    const [changed, setChanged] = useState<{
+        over: string | null
+        value: string | null
+    } | null>(null)
+    return [
+        // Only while the server's still says what it did when this was set.
+        changed && changed.over === fromServer ? changed.value : fromServer,
+        (value: string | null) => setChanged({ over: fromServer, value })
+    ] as const
+}
 
 export function CaptionInput({
     value,
@@ -38,29 +61,61 @@ export function CaptionInput({
     )
 }
 
-/** Writing or changing the caption on your own workout; saving it blank removes it. */
+/**
+ * Writing or changing the caption on your own workout, and with [canAddPhoto]
+ * its photo. Nothing's sent until Save; saving the caption blank removes it.
+ */
 function CaptionSheet({
     postID,
-    initial,
+    caption,
+    photoID,
+    canAddPhoto,
     onClose,
-    onSaved
+    onCaptionSaved,
+    onPhotoSaved
 }: {
     postID: string
-    initial: string
+    caption: string | null
+    photoID: string | null
+    canAddPhoto: boolean
     onClose: () => void
     /** With the caption as the server stored it, or null if it was cleared. */
-    onSaved: (caption: string | null) => void
+    onCaptionSaved: (caption: string | null) => void
+    /** With the new photo's ID, or null if it was removed. */
+    onPhotoSaved: (photoID: string | null) => void
 }) {
     const api = useApi()
-    const [draft, setDraft] = useState(initial)
+    const [draft, setDraft] = useState(caption ?? "")
+    // A picked photo's file, null to remove the one there, undefined to leave it.
+    const [photo, setPhoto] = useState<string | null | undefined>(undefined)
     const [busy, setBusy] = useState(false)
     const [errors, setErrors] = useState<string[]>([])
+    const photoUri =
+        photo !== undefined
+            ? photo
+            : photoID
+              ? workoutPhotoUrl(api, photoID)
+              : null
 
     async function save() {
         setErrors([])
         setBusy(true)
         try {
-            onSaved(await setFeedPostCaption(api, postID, draft))
+            if (photo) {
+                const saved = await setFeedPostPhoto(
+                    api,
+                    postID,
+                    jpegUpload(photo)
+                )
+                onPhotoSaved(saved.photoID)
+            } else if (photo === null && photoID) {
+                await removeFeedPostPhoto(api, postID)
+                onPhotoSaved(null)
+            }
+            // Done with, so trying again after the caption fails won't resend it.
+            setPhoto(undefined)
+            if (draft.trim() !== (caption ?? ""))
+                onCaptionSaved(await setFeedPostCaption(api, postID, draft))
             onClose()
         } catch (err) {
             setErrors(
@@ -75,88 +130,113 @@ function CaptionSheet({
 
     return (
         <Sheet
-            title={initial ? "Edit caption" : "Add a caption"}
+            title={caption ? "Edit caption" : "Add a caption"}
             onClose={onClose}
             action={{ label: "Save", onPress: () => void save(), busy }}
         >
             <SheetField hint={`${MAX_CAPTION - draft.length} characters left`}>
                 <CaptionInput autoFocus value={draft} onChangeText={setDraft} />
             </SheetField>
+            {canAddPhoto && (
+                <PhotoField
+                    label="Add a photo"
+                    name="workout photo"
+                    uri={photoUri}
+                    onChange={setPhoto}
+                    onError={(message) => setErrors([message])}
+                />
+            )}
             <ErrorList errors={errors} />
         </Sheet>
     )
 }
 
 /**
- * The caption on a workout's card. On your own, pressing it edits it, and
- * without one there's a quiet prompt to write it; holding someone else's
- * reports it. Until the feed reloads, your card shows what was just saved.
+ * The photo and caption on a workout's card. On your own, pressing the caption
+ * edits both, and without one there's a quiet prompt to add it; holding someone
+ * else's reports it.
  */
 export function WorkoutCaption({
     postID,
-    caption: fromServer,
+    caption: serverCaption,
+    photoID: serverPhotoID,
+    manual,
     username,
     mine
 }: {
     postID: string
     caption: string | null
+    photoID: string | null
+    /** Logged by hand, so its photo is its proof and can't be changed. */
+    manual: boolean
     username: string
     mine: boolean
 }) {
     const api = useApi()
     const [editing, setEditing] = useState(false)
-    // Only while the server's still says what it did when this was set.
-    const [changed, setChanged] = useState<{
-        over: string | null
-        caption: string | null
-    } | null>(null)
-    const caption =
-        changed && changed.over === fromServer ? changed.caption : fromServer
-
-    if (!mine) {
-        if (!caption) return null
-        return (
-            <Text
-                onLongPress={() => void reportCaption(api, postID, username)}
-                className="text-[16px] leading-[22px] text-ink"
-            >
-                {caption}
-            </Text>
-        )
-    }
+    const [caption, setCaption] = useSaved(serverCaption)
+    const [photoID, setPhotoID] = useSaved(serverPhotoID)
+    const canAddPhoto = mine && !manual
 
     return (
         <>
-            <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={caption ?? "Add a caption"}
-                accessibilityHint={
-                    caption
-                        ? "Edits the caption"
-                        : "Optional. Your competitors see it on this update."
-                }
-                hitSlop={6}
-                onPress={() => setEditing(true)}
-                className="self-start active:opacity-60"
-            >
-                <Text
-                    className={
+            {photoID && (
+                <ProofPhoto
+                    postID={postID}
+                    photoID={photoID}
+                    username={username}
+                    mine={mine}
+                    onEdit={canAddPhoto ? () => setEditing(true) : undefined}
+                />
+            )}
+            {mine ? (
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={caption ?? "Add a caption"}
+                    accessibilityHint={
                         caption
-                            ? "text-[16px] leading-[22px] text-ink"
-                            : "text-[14px] font-medium text-ink-3"
+                            ? canAddPhoto
+                                ? "Edits the caption and photo"
+                                : "Edits the caption"
+                            : canAddPhoto
+                              ? "Optional, and can have a photo. Your competitors see it on this update."
+                              : "Optional. Your competitors see it on this update."
                     }
+                    hitSlop={6}
+                    onPress={() => setEditing(true)}
+                    className="self-start active:opacity-60"
                 >
-                    {caption ?? "Add a caption"}
-                </Text>
-            </Pressable>
+                    <Text
+                        className={
+                            caption
+                                ? "text-[16px] leading-[22px] text-ink"
+                                : "text-[14px] font-medium text-ink-3"
+                        }
+                    >
+                        {caption ?? "Add a caption"}
+                    </Text>
+                </Pressable>
+            ) : (
+                caption && (
+                    <Text
+                        onLongPress={() =>
+                            void reportCaption(api, postID, username)
+                        }
+                        className="text-[16px] leading-[22px] text-ink"
+                    >
+                        {caption}
+                    </Text>
+                )
+            )}
             {editing && (
                 <CaptionSheet
                     postID={postID}
-                    initial={caption ?? ""}
+                    caption={caption}
+                    photoID={photoID}
+                    canAddPhoto={canAddPhoto}
                     onClose={() => setEditing(false)}
-                    onSaved={(saved) =>
-                        setChanged({ over: fromServer, caption: saved })
-                    }
+                    onCaptionSaved={setCaption}
+                    onPhotoSaved={setPhotoID}
                 />
             )}
         </>

@@ -35,12 +35,7 @@ import { CommentText, MentionText } from "./mentions"
 import { reportUpdate, showOthersStatusMenu, showStatusMenu } from "./status"
 import { StatusPhotos } from "./StatusPhotos"
 import { WorkoutCaption } from "./WorkoutCaption"
-import {
-    AddProofPhoto,
-    ProofFacts,
-    ProofPhoto,
-    useCardPhoto
-} from "./WorkoutProof"
+import { ProofFacts } from "./WorkoutProof"
 
 const DATE_FMT = new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -219,10 +214,6 @@ export function FeedCard({
     const { title, lines } = describe(post.detail, distanceUnit)
     const status = post.detail.type === "status" ? post.detail : null
     const workout = post.detail.type === "apple_fitness" ? post.detail : null
-    // On your own recorded workout, the photo's optional and yours to change.
-    const editable = mine && workout != null && !workout.manual
-    const photo = useCardPhoto(post.id, workout?.photoID ?? null)
-    const photoID = editable ? photo.photoID : (workout?.photoID ?? null)
     const comments = post.comments ?? []
     const commentCount = post.commentCount ?? comments.length
     const goals = sortGoals(post.goals).filter((g) => hasResult(post, g))
@@ -403,27 +394,12 @@ export function FeedCard({
                     </View>
                 )}
 
-                {photoID ? (
-                    <ProofPhoto
-                        postID={post.id}
-                        photoID={photoID}
-                        username={post.actor.username}
-                        mine={mine}
-                        onEdit={editable ? photo.openMenu : undefined}
-                        busy={editable && photo.busy}
-                    />
-                ) : (
-                    editable && (
-                        <AddProofPhoto
-                            busy={photo.busy}
-                            onPress={photo.openMenu}
-                        />
-                    )
-                )}
                 {workout && (
                     <WorkoutCaption
                         postID={post.id}
                         caption={workout.caption ?? null}
+                        photoID={workout.photoID ?? null}
+                        manual={workout.manual}
                         username={post.actor.username}
                         mine={mine}
                     />

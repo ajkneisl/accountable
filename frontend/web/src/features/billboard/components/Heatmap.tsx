@@ -108,7 +108,11 @@ export function Heatmap({
             }
             style={fit ? undefined : { height: 7 * size + 6 * gap }}
         >
-            <div className="flex flex-col" style={{ gap }}>
+            {/* Full screen, bands share out any height left over. */}
+            <div
+                className={`flex flex-col ${fit ? "h-full justify-evenly" : ""}`}
+                style={{ gap }}
+            >
                 {Array.from(
                     { length: grid.length > 0 ? bands : 0 },
                     (_, band) => (

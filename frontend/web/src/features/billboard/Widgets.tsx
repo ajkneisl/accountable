@@ -83,19 +83,23 @@ export function GoalsWidget() {
     )
 }
 
-/** Grid gap and card padding / header height, in em. */
+/** Grid gap, card padding, and a card's header and the space under it, in em. */
 const HABIT_GAP = 1.4
 const HABIT_PAD = 1.6
-const HABIT_HEAD = 4.2
+const HABIT_HEAD = 3.7
+const HABIT_HEAD_GAP = 1
+
+/** Card content narrower than this, in em, starts cutting habit names short. */
+const HABIT_ROOM = 22
 
 /**
  * Columns for [n] habit cards in a [width] × [height] box, chosen so the
  * heatmap cells come out as large as they can once each year is wrapped to
- * suit its card.
+ * suit its card. Cards too narrow for their names count for less.
  */
 function habitCols(n: number, width: number, height: number, em: number) {
     let best = 1
-    let bestCell = 0
+    let bestScore = 0
     for (let cols = 1; cols <= n; cols++) {
         const rows = Math.ceil(n / cols)
         const w =
@@ -103,11 +107,12 @@ function habitCols(n: number, width: number, height: number, em: number) {
         const h =
             (height - (rows - 1) * HABIT_GAP * em) / rows -
             2 * HABIT_PAD * em -
-            HABIT_HEAD * em
+            (HABIT_HEAD + HABIT_HEAD_GAP) * em
         const { cell } = fitBands(HABIT_WEEKS, w, h)
-        if (cell > bestCell * 1.02) {
+        const score = cell * Math.min(1, w / (HABIT_ROOM * em))
+        if (score > bestScore * 1.02) {
             best = cols
-            bestCell = cell
+            bestScore = score
         }
     }
     return best
@@ -126,10 +131,14 @@ function HabitTile({
     const palette = HABIT_PALETTE[habit.color]
     return (
         <div
-            className="card flex h-full min-h-0 flex-col gap-[1em]"
-            style={{ padding: `${HABIT_PAD}em` }}
+            className="card flex h-full min-h-0 flex-col"
+            style={{ padding: `${HABIT_PAD}em`, gap: `${HABIT_HEAD_GAP}em` }}
         >
-            <div className="flex shrink-0 items-center gap-[1em]">
+            {/* One height with or without a streak, so heatmaps line up. */}
+            <div
+                className="flex shrink-0 items-center gap-[1em]"
+                style={{ height: `${HABIT_HEAD}em` }}
+            >
                 <CheckDot
                     done={habit.done.at(-1) ?? false}
                     fill={palette.fill}

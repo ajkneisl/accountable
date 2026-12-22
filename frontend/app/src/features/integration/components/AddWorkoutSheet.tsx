@@ -4,7 +4,7 @@
 // caption if there is one.
 
 import { useRef, useState } from "react"
-import { Image, Pressable, Text, TextInput, View } from "react-native"
+import { Pressable, Text, TextInput, View } from "react-native"
 import {
     ApiError,
     logWorkout,
@@ -14,10 +14,9 @@ import {
 } from "@shared/index"
 import { useColors } from "../../../theme"
 import { Sheet, SheetField } from "../../../ui/Sheet"
-import { CameraIcon, CrossIcon } from "../../../ui/icons"
-import { showMenu } from "../../../ui/menu"
-import { ChoiceButton, ErrorList, Spinner } from "../../../ui/primitives"
-import { jpegUpload, pickProofPhoto } from "../../common/photo"
+import { ChoiceButton, ErrorList } from "../../../ui/primitives"
+import { jpegUpload } from "../../common/photo"
+import { PhotoField } from "../../feed/PhotoField"
 import { CaptionInput } from "../../feed/WorkoutCaption"
 import { WorkoutTypePicker } from "./WorkoutTypePicker"
 
@@ -40,104 +39,6 @@ const WHEN_FMT = new Intl.DateTimeFormat(undefined, {
 })
 
 const WHOLE = /^\d+$/
-
-/**
- * The proof photo, as one area: empty, a press takes or chooses one; filled,
- * it shows the photo, which a press replaces and the cross removes.
- */
-function ProofPhoto({
-    uri,
-    onChange,
-    onError
-}: {
-    uri: string | null
-    onChange: (uri: string | null) => void
-    onError: (message: string) => void
-}) {
-    const colors = useColors()
-    const [busy, setBusy] = useState(false)
-
-    async function pick(source: "camera" | "library") {
-        setBusy(true)
-        try {
-            const picked = await pickProofPhoto(source)
-            if (picked) onChange(picked)
-        } catch (err) {
-            onError(
-                err instanceof Error
-                    ? `Couldn't add that photo: ${err.message}`
-                    : "Couldn't add that photo."
-            )
-        } finally {
-            setBusy(false)
-        }
-    }
-
-    function choose() {
-        showMenu(uri ? "Replace photo" : "Add a photo", [
-            { label: "Take photo", run: () => void pick("camera") },
-            { label: "Choose from library", run: () => void pick("library") }
-        ])
-    }
-
-    return (
-        <View>
-            <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                    uri ? "Replace proof photo" : "Add a proof photo"
-                }
-                accessibilityState={{ busy }}
-                disabled={busy}
-                onPress={choose}
-                style={{ height: uri ? 220 : 148 }}
-                className={`items-center justify-center overflow-hidden rounded-[16px] active:opacity-80 ${
-                    uri
-                        ? "bg-bg-sunken"
-                        : "border border-dashed border-line bg-bg-card"
-                }`}
-            >
-                {uri ? (
-                    <Image
-                        source={{ uri }}
-                        accessibilityIgnoresInvertColors
-                        accessibilityLabel="Your proof photo"
-                        style={{
-                            position: "absolute",
-                            width: "100%",
-                            height: "100%"
-                        }}
-                    />
-                ) : busy ? (
-                    <Spinner size={22} />
-                ) : (
-                    <View className="items-center gap-1.5">
-                        <CameraIcon color={colors.ink2} size={26} />
-                        <Text className="text-[15px] font-semibold text-ink">
-                            Add proof
-                        </Text>
-                    </View>
-                )}
-                {uri && busy && (
-                    <View className="absolute inset-0 items-center justify-center bg-black/40">
-                        <Spinner size={22} />
-                    </View>
-                )}
-            </Pressable>
-            {uri && !busy && (
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Remove photo"
-                    hitSlop={8}
-                    onPress={() => onChange(null)}
-                    className="absolute right-2.5 top-2.5 h-7 w-7 items-center justify-center rounded-full bg-black/60 active:opacity-70"
-                >
-                    <CrossIcon color="#fff" size={13} />
-                </Pressable>
-            )}
-        </View>
-    )
-}
 
 /**
  * A number box with its unit after the number, inside the same border. A
@@ -251,7 +152,9 @@ export function AddWorkoutSheet({
                 busy: submitting
             }}
         >
-            <ProofPhoto
+            <PhotoField
+                label="Add proof"
+                name="proof photo"
                 uri={photo}
                 onChange={setPhoto}
                 onError={(message) => setErrors([message])}
