@@ -2,8 +2,9 @@
 // it: the card, every comment on it oldest first, and a box at the bottom to
 // write one, with photos if you like. Typing @ offers the people who'd see the comment to mention.
 // Holding a comment offers to delete it (your own, or any on your card) or
-// report it; the heart beside someone else's comment likes it. The feeds
-// behind are told what changed, so the card shows the same count there.
+// report it; the heart beside it likes it. Under the card is who likes it, and
+// under a comment how many do; pressing either lists them. The feeds behind are
+// told when comments change, so the card shows the same count there.
 //
 // The server only shows a card, and a comment, to the people who could see it
 // on the feed or its author's profile.
@@ -27,8 +28,10 @@ import {
     errorMessage,
     type FeedComment,
     type FeedPost,
+    getCommentLikers,
     getComments,
     getMentionable,
+    getPostLikers,
     likeComment,
     likeFeedPost,
     MAX_COMMENT,
@@ -57,6 +60,12 @@ import {
     mentionAt,
     suggestionsFor
 } from "../../../features/feed/mentions"
+import {
+    LikedBy,
+    type Liker,
+    LikersSheet,
+    likesLabel
+} from "../../../features/feed/likers"
 import { openProfile } from "../../../features/profile/open"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
@@ -84,76 +93,52 @@ function ago(at: number): string {
 }
 
 /**
- * The heart beside a comment and how many it has. Your own comment's hearts
- * show but aren't yours to give, as on a card. Nothing shows for a server that
- * predates comment likes.
+ * The heart beside a comment. Nothing shows for a server that predates comment
+ * likes.
  */
 function CommentLike({
     comment,
-    mine,
     onPress
 }: {
     comment: FeedComment
-    mine: boolean
     onPress: () => void
 }) {
     const colors = useColors()
     if (comment.likeCount === undefined) return null
-    const count = comment.likeCount
     const liked = comment.likedByMe ?? false
-    const label = `${count} ${count === 1 ? "like" : "likes"}`
-    if (mine && count === 0) return <View className="w-7" />
-    const content = (
-        <>
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${liked ? "Unlike" : "Like"} comment, ${likesLabel(comment.likeCount)}`}
+            accessibilityState={{ selected: liked }}
+            hitSlop={10}
+            onPress={onPress}
+            className="w-7 items-center pt-1 active:opacity-60"
+        >
             <HeartIcon
                 color={liked ? colors.coral : colors.ink3}
                 size={16}
                 filled={liked}
             />
-            {count > 0 && (
-                <Text className="text-[11px] font-semibold text-ink-3">
-                    {count}
-                </Text>
-            )}
-        </>
-    )
-    if (mine) {
-        return (
-            <View
-                accessibilityLabel={label}
-                className="w-7 items-center gap-0.5 pt-1"
-            >
-                {content}
-            </View>
-        )
-    }
-    return (
-        <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${liked ? "Unlike" : "Like"} comment, ${label}`}
-            accessibilityState={{ selected: liked }}
-            hitSlop={10}
-            onPress={onPress}
-            className="w-7 items-center gap-0.5 pt-1 active:opacity-60"
-        >
-            {content}
         </Pressable>
     )
 }
 
-/** One comment: who, how long ago, what they said, any photos, and its hearts. */
+/** One comment: who, how long ago, what they said, any photos, and its likes. */
 function CommentRow({
     comment,
     mine,
     onMenu,
     onReport,
-    onToggleLike
+    onToggleLike,
+    onShowLikers
 }: {
     comment: FeedComment
     mine: boolean
     onMenu: () => void
     onReport: () => void
     onToggleLike: () => void
+    onShowLikers: () => void
 }) {
     const scheme = useScheme()
     const fill = memberFill(comment.author.color, scheme)
@@ -204,8 +189,21 @@ function CommentRow({
                         />
                     </View>
                 )}
+                {(comment.likeCount ?? 0) > 0 && (
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityHint="Shows who liked this comment"
+                        hitSlop={8}
+                        onPress={onShowLikers}
+                        className="self-start pt-0.5 active:opacity-60"
+                    >
+                        <Text className="text-[12px] font-semibold text-ink-3">
+                            {likesLabel(comment.likeCount!)}
+                        </Text>
+                    </Pressable>
+                )}
             </View>
-            <CommentLike comment={comment} mine={mine} onPress={onToggleLike} />
+            <CommentLike comment={comment} onPress={onToggleLike} />
         </Pressable>
     )
 }
@@ -226,6 +224,12 @@ export default function PostScreen() {
     const [comments, setComments] = useState<FeedComment[]>([])
     // The latest of them, for a change that lands after others were made.
     const commentsRef = useRef<FeedComment[]>([])
+    // The latest few people to like the card; undefined from an older server.
+    const [likers, setLikers] = useState<Liker[] | undefined>()
+    // Whose likes are listed: the card's, or a comment's by its ID.
+    const [showingLikers, setShowingLikers] = useState<{
+        commentID: string | null
+    } | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [draft, setDraft] = useState("")
     const [sending, setSending] = useState(false)
@@ -266,6 +270,7 @@ export default function PostScreen() {
         try {
             const res = await getComments(api, id)
             setPost(res.post)
+            setLikers(res.likers)
             commentsRef.current = res.comments
             setComments(res.comments)
             setError(null)
@@ -353,6 +358,20 @@ export default function PostScreen() {
             setSending(false)
         }
     }
+
+    const showingCommentID = showingLikers?.commentID ?? null
+    const loadLikers = useCallback(
+        () =>
+            showingCommentID
+                ? getCommentLikers(api, id, showingCommentID)
+                : getPostLikers(api, id),
+        [api, id, showingCommentID]
+    )
+
+    // Your own picture comes and goes with your like, without a reload.
+    const others = likers?.filter((p) => p.userID !== user?.userID)
+    const shownLikers =
+        others && user && post?.likedByMe ? [user, ...others] : others
 
     async function toggleLike() {
         if (!post) return
@@ -448,6 +467,17 @@ export default function PostScreen() {
                                 showComments={false}
                             />
 
+                            {shownLikers && post.likeCount > 0 && (
+                                <LikedBy
+                                    people={shownLikers}
+                                    count={post.likeCount}
+                                    meID={user?.userID}
+                                    onPress={() =>
+                                        setShowingLikers({ commentID: null })
+                                    }
+                                />
+                            )}
+
                             {comments.length === 0 ? (
                                 <Text className="px-1 text-center text-[14px] text-ink-3">
                                     No comments yet. Say something nice.
@@ -463,6 +493,11 @@ export default function PostScreen() {
                                             }
                                             onToggleLike={() =>
                                                 void toggleCommentLike(c)
+                                            }
+                                            onShowLikers={() =>
+                                                setShowingLikers({
+                                                    commentID: c.id
+                                                })
                                             }
                                             onReport={() =>
                                                 void askToReportComment(
@@ -575,6 +610,14 @@ export default function PostScreen() {
                     </View>
                 )}
             </KeyboardAvoidingView>
+
+            {showingLikers && (
+                <LikersSheet
+                    load={loadLikers}
+                    meID={user?.userID}
+                    onClose={() => setShowingLikers(null)}
+                />
+            )}
         </SafeAreaView>
     )
 }

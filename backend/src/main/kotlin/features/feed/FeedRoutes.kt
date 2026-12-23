@@ -133,17 +133,27 @@ private val DELETE_STATUS_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.NoContent)
 }
 
-/** PUT /api/feed/{id}/like — heart a card. Idempotent. */
+/** PUT /api/feed/{id}/like — heart a card, your own included. Idempotent. */
 private val LIKE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val result = likePost(userID, call.postID())
-    if (result.firstLike) notifyLiked(userID, result)
+    if (result.firstLike && result.actorID != userID) notifyLiked(userID, result)
     call.respond(result.likes)
 }
 
 /** DELETE /api/feed/{id}/like — take back a heart. Idempotent. */
 private val UNLIKE_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(unlikePost(call.userID(), call.postID()))
+}
+
+/** GET /api/feed/{id}/likes — who likes the card, of those the viewer can see. */
+private val LIKERS_ROUTE: suspend RoutingContext.() -> Unit = {
+    call.respond(postLikersFor(call.userID(), call.postID()))
+}
+
+/** GET /api/feed/{id}/comments/{commentID}/likes — who likes the comment, of those the viewer can see. */
+private val COMMENT_LIKERS_ROUTE: suspend RoutingContext.() -> Unit = {
+    call.respond(commentLikersFor(call.userID(), call.postID(), call.commentID()))
 }
 
 /** GET /api/feed/{id}/comments — the card and every comment on it the viewer can see. */
@@ -173,11 +183,11 @@ private val COMMENT_ROUTE: suspend RoutingContext.() -> Unit = {
     call.respond(HttpStatusCode.Created, added.comment)
 }
 
-/** PUT /api/feed/{id}/comments/{commentID}/like — heart someone else's comment. Idempotent. */
+/** PUT /api/feed/{id}/comments/{commentID}/like — heart a comment, your own included. Idempotent. */
 private val COMMENT_LIKE_ROUTE: suspend RoutingContext.() -> Unit = {
     val userID = call.userID()
     val result = likeComment(userID, call.postID(), call.commentID())
-    if (result.firstLike) notifyCommentLiked(userID, result)
+    if (result.firstLike && result.authorID != userID) notifyCommentLiked(userID, result)
     call.respond(result.likes)
 }
 
@@ -364,12 +374,14 @@ fun Route.feedRoutes() {
             delete("/{id}", DELETE_STATUS_ROUTE)
             put("/{id}/like", LIKE_ROUTE)
             delete("/{id}/like", UNLIKE_ROUTE)
+            get("/{id}/likes", LIKERS_ROUTE)
             get("/{id}/comments", COMMENTS_ROUTE)
             post("/{id}/comments", COMMENT_ROUTE)
             get("/{id}/mentionable", MENTIONABLE_ROUTE)
             delete("/{id}/comments/{commentID}", UNCOMMENT_ROUTE)
             put("/{id}/comments/{commentID}/like", COMMENT_LIKE_ROUTE)
             delete("/{id}/comments/{commentID}/like", COMMENT_UNLIKE_ROUTE)
+            get("/{id}/comments/{commentID}/likes", COMMENT_LIKERS_ROUTE)
             put("/{id}/photo", PHOTO_ROUTE)
             delete("/{id}/photo", UNPHOTO_ROUTE)
             put("/{id}/caption", CAPTION_ROUTE)

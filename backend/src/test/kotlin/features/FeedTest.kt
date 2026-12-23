@@ -36,6 +36,7 @@ import features.feed.statusMentionableFor
 import features.feed.deleteWorkoutPost
 import features.feed.feedFor
 import features.feed.likePost
+import features.feed.postLikersFor
 import features.feed.syncFeedPosts
 import features.feed.unlikePost
 import features.goals.GoalPeriod
@@ -55,6 +56,7 @@ import features.feed.MAX_COMMENT
 import features.feed.MAX_COMMENT_PHOTOS
 import features.feed.workoutOfPost
 import features.feed.addComment
+import features.feed.commentLikersFor
 import features.feed.commentsFor
 import features.feed.deleteComment
 import features.feed.likeComment
@@ -865,12 +867,59 @@ class FeedTest {
     }
 
     @Test
-    fun `you can't like your own card`() = runBlocking {
+    fun `you can like your own card`() = runBlocking {
         val (actor) = pair()
         commits(actor, 3)
         syncNow(actor)
         val id = UUID.fromString(posts(actor).single().id)
-        assertEquals(400, assertFailsWith<Error> { likePost(actor, id) }.statusCode)
+        assertEquals(1L, likePost(actor, id).likes.likeCount)
+        assertTrue(posts(actor).single().likedByMe)
+        assertEquals(0L, unlikePost(actor, id).likeCount)
+    }
+
+    @Test
+    fun `likers are listed newest first, without people the viewer can't see`() = runBlocking {
+        val (actor, viewer) = pair()
+        val stranger = newUser()
+        // In another of actor's competitions, but not viewer's.
+        val outsider = newUser()
+        val elsewhere = createCompetition(actor, "Elsewhere").id
+        joinCompetition(outsider, elsewhere)
+        upsertCompetitionGoal(elsewhere, "github", "commits", GoalPeriod.WEEKLY, 5)
+        Thread.sleep(5)
+        commits(actor, 3)
+        syncNow(actor)
+        val postID = UUID.fromString(posts(viewer).single().id)
+        val commentID = UUID.fromString(addComment(viewer, postID, "mine").comment.id)
+        val hidden = UUID.fromString(addComment(outsider, postID, "who's this?").comment.id)
+
+        for (person in listOf(actor, outsider, viewer)) {
+            likePost(person, postID)
+            Thread.sleep(5)
+        }
+        likeComment(viewer, postID, commentID)
+        Thread.sleep(5)
+        likeComment(actor, postID, commentID)
+
+        // The actor knows everyone; the viewer isn't told who the outsider is, only that they count.
+        fun ids(vararg people: UUID) = people.map { it.toString() }
+        assertEquals(ids(viewer, outsider, actor), postLikersFor(actor, postID).people.map { it.userID })
+        val seen = postLikersFor(viewer, postID)
+        assertEquals(ids(viewer, actor), seen.people.map { it.userID })
+        assertEquals(3L, seen.likeCount)
+        assertEquals(ids(viewer, actor), commentsFor(viewer, postID).likers.map { it.userID })
+        assertEquals(
+            ids(actor, viewer),
+            commentLikersFor(viewer, postID, commentID).people.map { it.userID },
+        )
+
+        unlikePost(viewer, postID)
+        assertEquals(ids(actor), postLikersFor(viewer, postID).people.map { it.userID })
+
+        assertEquals(404, assertFailsWith<Error> { postLikersFor(stranger, postID) }.statusCode)
+        assertEquals(404, assertFailsWith<Error> { commentLikersFor(stranger, postID, commentID) }.statusCode)
+        assertFailsWith<Error> { commentLikersFor(viewer, postID, hidden) }
+        Unit
     }
 
     // --- over HTTP, with the real JSON and status codes
@@ -936,7 +985,12 @@ class FeedTest {
         val id = card.getValue("id").jsonPrimitive.content
 
         assertEquals(HttpStatusCode.NotFound, client.put("/api/feed/$id/like") { bearerAuth(stranger) }.status)
-        assertEquals(HttpStatusCode.BadRequest, client.put("/api/feed/$id/like") { bearerAuth(actor) }.status)
+        assertEquals(HttpStatusCode.OK, client.put("/api/feed/$id/like") { bearerAuth(actor) }.status)
+        val likers = client.get("/api/feed/$id/likes") { bearerAuth(viewer) }
+        assertEquals(HttpStatusCode.OK, likers.status)
+        assertTrue(likers.bodyAsText().contains(actorID.toString()))
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/feed/$id/likes") { bearerAuth(stranger) }.status)
+        assertEquals(HttpStatusCode.OK, client.delete("/api/feed/$id/like") { bearerAuth(actor) }.status)
         val liked = client.put("/api/feed/$id/like") { bearerAuth(viewer) }
         assertEquals(HttpStatusCode.OK, liked.status)
         assertTrue(liked.bodyAsText().contains("\"likedByMe\""))
@@ -1280,7 +1334,7 @@ class FeedTest {
     }
 
     @Test
-    fun `a comment you can't see, or your own, can't be liked`() = runBlocking {
+    fun `a comment you can't see can't be liked, but your own can`() = runBlocking {
         val (actor, viewer) = pair()
         val stranger = newUser()
         // In another of actor's competitions, but not viewer's.
@@ -1295,7 +1349,7 @@ class FeedTest {
         val own = UUID.fromString(addComment(viewer, postID, "mine").comment.id)
         val hidden = UUID.fromString(addComment(outsider, postID, "who's this?").comment.id)
 
-        assertEquals(400, assertFailsWith<Error> { likeComment(viewer, postID, own) }.statusCode)
+        assertEquals(1L, likeComment(viewer, postID, own).likes.likeCount)
         assertEquals(404, assertFailsWith<Error> { likeComment(stranger, postID, own) }.statusCode)
         assertEquals(404, assertFailsWith<Error> { unlikeComment(stranger, postID, own) }.statusCode)
         // A missing comment on a visible card is Error.notFound, as for deleting or reporting one.

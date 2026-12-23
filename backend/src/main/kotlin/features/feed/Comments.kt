@@ -104,8 +104,16 @@ data class FeedComment(
  */
 @Serializable data class AddCommentRequest(val text: String = "")
 
-/** A card and every comment on it that the viewer can see, oldest first. */
-@Serializable data class FeedCommentsResponse(val post: FeedPostView, val comments: List<FeedComment>)
+/**
+ * A card and every comment on it that the viewer can see, oldest first. [likers] is the latest few
+ * people to like the card, of those the viewer can see; [postLikersFor] has them all.
+ */
+@Serializable
+data class FeedCommentsResponse(
+    val post: FeedPostView,
+    val comments: List<FeedComment>,
+    val likers: List<FeedActor> = emptyList(),
+)
 
 /** Everyone the viewer may mention in a comment on a card, by username. */
 @Serializable data class MentionableResponse(val people: List<FeedActor>)
@@ -165,7 +173,7 @@ internal fun commentPhotosBy(authorID: UUID): List<UUID> =
         .where { (FeedComments.authorID eq authorID) and FeedComments.photoIDs.isNotNull() }
         .flatMap { commentPhotos(it[FeedComments.photoIDs]) }
 
-private fun User.asActor() = FeedActor(id.toString(), username, displayColor, avatarVersion)
+internal fun User.asActor() = FeedActor(id.toString(), username, displayColor, avatarVersion)
 
 /** Whether [viewer] may see [postID]. */
 private suspend fun canSee(viewer: UUID, postID: UUID): Boolean =
@@ -254,8 +262,13 @@ suspend fun commentsFor(viewer: UUID, postID: UUID): FeedCommentsResponse {
     val post = feedFor(viewer, null, 1, postID = postID).posts.firstOrNull() ?: notVisible()
     val actor = UUID.fromString(post.actor.userID)
     val seen = seenBy(viewer)
-    val comments = suspendTransaction { commentsOn(listOf(postID), seen, viewer, mapOf(postID to actor)) }
-    return FeedCommentsResponse(post, comments[postID].orEmpty())
+    return suspendTransaction {
+        FeedCommentsResponse(
+            post,
+            commentsOn(listOf(postID), seen, viewer, mapOf(postID to actor))[postID].orEmpty(),
+            likersOfPost(postID, seen + actor).people.take(PREVIEW_LIKERS),
+        )
+    }
 }
 
 /**
@@ -391,12 +404,11 @@ data class CommentLikeResult(
 )
 
 /**
- * Heart [commentID] on [postID] as [viewer], who must be able to see it. Idempotent. Hearts are for
- * other people's comments, so your own is rejected.
+ * Heart [commentID] on [postID] as [viewer], who must be able to see it; it can be their own.
+ * Idempotent.
  */
 suspend fun likeComment(viewer: UUID, postID: UUID, commentID: UUID): CommentLikeResult {
     val ref = requireVisibleComment(viewer, postID, commentID)
-    if (ref.authorID == viewer) Error.text("You can't like your own comment.")
     return suspendTransaction {
         val updated =
             FeedCommentLikes.update({

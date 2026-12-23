@@ -464,7 +464,7 @@ private fun peopleSeenBy(viewer: UUID, competitions: List<SharedCompetition>): S
     competitions.flatMap { it.joinedAt.keys }.toSet() + viewer
 
 /** Who made the card [postID], or null if there's no such card. */
-private suspend fun actorOf(postID: UUID): UUID? = suspendTransaction {
+internal suspend fun actorOf(postID: UUID): UUID? = suspendTransaction {
     FeedPosts.select(FeedPosts.actorID)
         .where { FeedPosts.id eq postID }
         .firstOrNull()
@@ -675,10 +675,9 @@ private fun likesOn(postID: UUID, viewer: UUID): FeedLikeResponse {
     return FeedLikeResponse(likers.size.toLong(), viewer in likers)
 }
 
-/** Heart a card. Idempotent. Hearts are for other people's cards, so your own is rejected. */
+/** Heart a card, your own included. Idempotent. */
 suspend fun likePost(viewer: UUID, postID: UUID): LikeResult {
     val (actor, detail) = requireVisible(viewer, postID)
-    if (actor == viewer) Error.text("You can't like your own update.")
     return suspendTransaction {
         val updated =
             FeedLikes.update({ (FeedLikes.postID eq postID) and (FeedLikes.userID eq viewer) }) {

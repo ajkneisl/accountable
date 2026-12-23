@@ -273,7 +273,7 @@ export function deleteStatus(config: ApiConfig, id: string): Promise<void> {
     )
 }
 
-/** PUT /api/feed/{id}/like — heart a card. Idempotent. */
+/** PUT /api/feed/{id}/like — heart a card, your own included. Idempotent. */
 export function likeFeedPost(
     config: ApiConfig,
     id: string
@@ -341,6 +341,47 @@ export function unlikeFeedPost(
 export interface FeedCommentsResponse {
     post: FeedPost
     comments: FeedComment[]
+    /**
+     * The latest few people to like the card, of those the user can see;
+     * absent from older servers. {@link getPostLikers} has them all.
+     */
+    likers?: FeedPost["actor"][]
+}
+
+/** Who likes a card or a comment, newest first. */
+export interface LikersResponse {
+    /** Only those the user can see, so there can be fewer than [likeCount]. */
+    people: FeedPost["actor"][]
+    likeCount: number
+}
+
+/** GET /api/feed/{id}/likes — who likes a card. */
+export function getPostLikers(
+    config: ApiConfig,
+    postID: string
+): Promise<LikersResponse> {
+    return request(
+        config,
+        "GET",
+        `/feed/${encodeURIComponent(postID)}/likes`,
+        undefined,
+        { auth: true }
+    )
+}
+
+/** GET /api/feed/{id}/comments/{commentID}/likes — who likes a comment. */
+export function getCommentLikers(
+    config: ApiConfig,
+    postID: string,
+    commentID: string
+): Promise<LikersResponse> {
+    return request(
+        config,
+        "GET",
+        `/feed/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}/likes`,
+        undefined,
+        { auth: true }
+    )
 }
 
 /** GET /api/feed/{id}/comments — a card and its comments. */
@@ -411,7 +452,7 @@ export function deleteComment(
     )
 }
 
-/** PUT /api/feed/{id}/comments/{commentID}/like — heart someone else's comment. Idempotent. */
+/** PUT /api/feed/{id}/comments/{commentID}/like — heart a comment, your own included. Idempotent. */
 export function likeComment(
     config: ApiConfig,
     postID: string,

@@ -411,8 +411,6 @@ export function FeedCard({
                     />
                 )}
 
-                {/* Your own card shows its hearts, but they're not yours to give;
-                anyone can comment. */}
                 <View className="flex-row items-center justify-between gap-3">
                     <View className="flex-1 flex-row flex-wrap gap-2">
                         {competitions.map(
@@ -471,7 +469,7 @@ export function FeedCard({
                         <Likes
                             count={post.likeCount}
                             liked={post.likedByMe}
-                            onPress={mine ? undefined : onToggleLike}
+                            onPress={onToggleLike}
                             color={post.likedByMe ? colors.coral : colors.ink3}
                         />
                     </View>
@@ -522,30 +520,9 @@ function Likes({
 }: {
     count: number
     liked: boolean
-    onPress?: () => void
+    onPress: () => void
     color: string
 }) {
-    if (!onPress && count === 0) return null
-    const content = (
-        <>
-            {count > 0 && (
-                <Text className="text-[13px] font-semibold text-ink-2">
-                    {count}
-                </Text>
-            )}
-            <HeartIcon color={color} size={20} filled={liked} />
-        </>
-    )
-    if (!onPress) {
-        return (
-            <View
-                accessibilityLabel={plural(count, "like")}
-                className="flex-row items-center gap-1.5"
-            >
-                {content}
-            </View>
-        )
-    }
     return (
         <Pressable
             accessibilityRole="button"
@@ -555,7 +532,12 @@ function Likes({
             onPress={onPress}
             className="flex-row items-center gap-1.5"
         >
-            {content}
+            {count > 0 && (
+                <Text className="text-[13px] font-semibold text-ink-2">
+                    {count}
+                </Text>
+            )}
+            <HeartIcon color={color} size={20} filled={liked} />
         </Pressable>
     )
 }
