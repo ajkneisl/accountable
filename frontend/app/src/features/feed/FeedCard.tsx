@@ -4,6 +4,7 @@
 // comments. Cards say "Today" or a date rather than a time, since some sources
 // only sync a few times a day.
 
+import { type ReactNode } from "react"
 import { Pressable, Text, View } from "react-native"
 import { router } from "expo-router"
 import {
@@ -189,18 +190,21 @@ export function FeedCard({
     mine,
     onToggleLike,
     linksProfile = true,
-    onComment = () => openComments(post.id, true),
-    showComments = true
+    showComments = true,
+    likedBy
 }: {
     post: FeedPost
     mine: boolean
     onToggleLike: () => void
     /** Whether pressing who it's from opens their profile; off on that profile. */
     linksProfile?: boolean
-    /** What the comment button does; by default, opens its comments to write one. */
-    onComment?: () => void
-    /** Whether its latest comments show under it; off where they're listed in full. */
+    /**
+     * Whether its latest comments show under it, and a button to write one; off
+     * where they're listed in full, whose count and input stand in for both.
+     */
     showComments?: boolean
+    /** Who likes it and how many, to show before its heart in place of the count. */
+    likedBy?: ReactNode
 }) {
     const api = useApi()
     const colors = useColors()
@@ -452,26 +456,31 @@ export function FeedCard({
                         )}
                     </View>
                     <View className="flex-row items-center gap-4">
-                        <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Comment, ${plural(commentCount, "comment")}`}
-                            hitSlop={10}
-                            onPress={onComment}
-                            className="flex-row items-center gap-1.5 active:opacity-60"
-                        >
-                            {commentCount > 0 && (
-                                <Text className="text-[13px] font-semibold text-ink-2">
-                                    {commentCount}
-                                </Text>
-                            )}
-                            <CommentIcon color={colors.ink3} size={20} />
-                        </Pressable>
-                        <Likes
-                            count={post.likeCount}
-                            liked={post.likedByMe}
-                            onPress={onToggleLike}
-                            color={post.likedByMe ? colors.coral : colors.ink3}
-                        />
+                        {showComments && (
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`Comment, ${plural(commentCount, "comment")}`}
+                                hitSlop={10}
+                                onPress={() => openComments(post.id, true)}
+                                className="flex-row items-center gap-1.5 active:opacity-60"
+                            >
+                                {commentCount > 0 && (
+                                    <Text className="text-[13px] font-semibold text-ink-2">
+                                        {commentCount}
+                                    </Text>
+                                )}
+                                <CommentIcon color={colors.ink3} size={20} />
+                            </Pressable>
+                        )}
+                        <View className="flex-row items-center gap-1.5">
+                            {likedBy}
+                            <Likes
+                                count={post.likeCount}
+                                liked={post.likedByMe}
+                                showCount={!likedBy}
+                                onPress={onToggleLike}
+                            />
+                        </View>
                     </View>
                 </View>
 
@@ -516,13 +525,14 @@ function Likes({
     count,
     liked,
     onPress,
-    color
+    showCount = true
 }: {
     count: number
     liked: boolean
     onPress: () => void
-    color: string
+    showCount?: boolean
 }) {
+    const colors = useColors()
     return (
         <Pressable
             accessibilityRole="button"
@@ -532,12 +542,16 @@ function Likes({
             onPress={onPress}
             className="flex-row items-center gap-1.5"
         >
-            {count > 0 && (
+            {showCount && count > 0 && (
                 <Text className="text-[13px] font-semibold text-ink-2">
                     {count}
                 </Text>
             )}
-            <HeartIcon color={color} size={20} filled={liked} />
+            <HeartIcon
+                color={liked ? colors.coral : colors.ink3}
+                size={20}
+                filled={liked}
+            />
         </Pressable>
     )
 }

@@ -396,7 +396,7 @@ class NotificationTest {
             competitionStandings(leader, now)!!.body,
         )
         val standing = competitionStandings(other, now)!!
-        assertEquals("/competition/${competition.id}", standing.path)
+        assertEquals("/standings", standing.path)
         assertEquals("You're 2nd of 2, on pace for 0 of 1 goals. leader leads with 1.", standing.body)
     }
 
@@ -419,7 +419,7 @@ class NotificationTest {
 
         val push = competitionStandings(me, now)!!
         assertEquals("Competition standings", push.title)
-        assertEquals("/competitions", push.path)
+        assertEquals("/standings", push.path)
         assertTrue(
             push.body in
                 listOf(

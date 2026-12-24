@@ -1,13 +1,12 @@
-// Who likes an update or a comment: their pictures in a row under the update,
-// and the sheet that lists them. Someone you don't share a competition with
-// counts, but isn't named, as their comments are hidden too.
+// Who likes an update or a comment: their pictures beside the update's
+// heart, and the sheet that lists them. Someone you don't share a competition
+// with counts, but isn't named, as their comments are hidden too.
 
 import { useCallback, useEffect, useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import { errorMessage, type FeedPost, type LikersResponse } from "@shared/index"
-import { useColors, useScheme } from "../../theme"
+import { useScheme } from "../../theme"
 import { Avatar } from "../../ui/Avatar"
-import { ChevronIcon } from "../../ui/icons"
 import { Button, ErrorList, Spinner } from "../../ui/primitives"
 import { Sheet } from "../../ui/Sheet"
 import { memberFill, onMemberFill } from "../competition/colors"
@@ -16,14 +15,14 @@ import { openProfile } from "../profile/open"
 export type Liker = FeedPost["actor"]
 
 /** Most pictures in the row. */
-const FACES = 5
+const FACES = 3
 
 /** "1 like", "3 likes". */
 export function likesLabel(count: number): string {
     return `${count} ${count === 1 ? "like" : "likes"}`
 }
 
-/** "Liked by you and 2 others", or just how many when none can be named. */
+/** For a screen reader: "Liked by you and 2 others", or how many when none can be named. */
 function likedByLabel(
     people: Liker[],
     count: number,
@@ -52,7 +51,10 @@ function LikerAvatar({ person, size }: { person: Liker; size: number }) {
     )
 }
 
-/** The pictures of the latest to like an update, overlapping; press for everyone. */
+/**
+ * The pictures of the latest to like an update, overlapping, then how many do;
+ * press for everyone. Nothing without any likes.
+ */
 export function LikedBy({
     people,
     count,
@@ -64,15 +66,15 @@ export function LikedBy({
     meID: string | undefined
     onPress: () => void
 }) {
-    const colors = useColors()
+    if (count === 0) return null
     return (
         <Pressable
             accessibilityRole="button"
             accessibilityLabel={likedByLabel(people, count, meID)}
             accessibilityHint="Shows everyone who liked this"
-            hitSlop={8}
+            hitSlop={{ top: 12, bottom: 12, left: 12 }}
             onPress={onPress}
-            className="flex-row items-center gap-2.5 px-1 active:opacity-60"
+            className="flex-row items-center gap-1.5 active:opacity-60"
         >
             {people.length > 0 && (
                 <View className="flex-row">
@@ -80,20 +82,16 @@ export function LikedBy({
                         <View
                             key={person.userID}
                             style={{ marginLeft: i === 0 ? 0 : -8 }}
-                            className="rounded-full border-2 border-bg"
+                            className="rounded-full border-2 border-bg-card"
                         >
-                            <LikerAvatar person={person} size={26} />
+                            <LikerAvatar person={person} size={22} />
                         </View>
                     ))}
                 </View>
             )}
-            <Text
-                numberOfLines={1}
-                className="flex-1 text-[13px] font-medium text-ink-2"
-            >
-                {likedByLabel(people, count, meID)}
+            <Text className="text-[13px] font-semibold text-ink-2">
+                {count}
             </Text>
-            <ChevronIcon color={colors.ink3} size={12} />
         </Pressable>
     )
 }

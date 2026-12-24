@@ -62,18 +62,22 @@ function failed(title: string, err: unknown) {
 }
 
 /**
- * The menu for a comment: delete it if it's yours or on your card, and report
- * it if it's someone else's. Nothing opens when there's nothing to do.
+ * The menu for a comment: see who likes it if anyone does, delete it if it's
+ * yours or on your card, and report it if it's someone else's. Nothing opens when there's nothing to do.
  */
 export function showCommentMenu(
     api: ApiConfig,
     postID: string,
     comment: FeedComment,
     meID: string | undefined,
-    onDeleted: () => void
+    onDeleted: () => void,
+    onShowLikers: () => void
 ) {
     const mine = comment.author.userID === meID
     const actions: MenuAction[] = [
+        ...((comment.likeCount ?? 0) > 0
+            ? [{ label: "See who liked it", run: onShowLikers }]
+            : []),
         ...(comment.canDelete
             ? [
                   {

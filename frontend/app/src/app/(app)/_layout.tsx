@@ -41,6 +41,14 @@ export default function AppLayout() {
 
     useNotificationRouting()
 
+    // The rankings a competition notification opens, over whatever was showing.
+    const rankingsSheet = {
+        presentation: "formSheet" as const,
+        sheetAllowedDetents: [0.75, 1],
+        sheetGrabberVisible: true,
+        contentStyle: { backgroundColor: colors.bg }
+    }
+
     if (!authed) return <Redirect href="/welcome" />
 
     return (
@@ -64,14 +72,11 @@ export default function AppLayout() {
                                 <Stack.Screen name="settings" />
                                 <Stack.Screen
                                     name="recap"
-                                    options={{
-                                        presentation: "formSheet",
-                                        sheetAllowedDetents: [0.75, 1],
-                                        sheetGrabberVisible: true,
-                                        contentStyle: {
-                                            backgroundColor: colors.bg
-                                        }
-                                    }}
+                                    options={rankingsSheet}
+                                />
+                                <Stack.Screen
+                                    name="standings"
+                                    options={rankingsSheet}
                                 />
                                 <Stack.Screen
                                     name="account"

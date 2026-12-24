@@ -2,8 +2,8 @@
 // it: the card, every comment on it oldest first, and a box at the bottom to
 // write one, with photos if you like. Typing @ offers the people who'd see the comment to mention.
 // Holding a comment offers to delete it (your own, or any on your card) or
-// report it; the heart beside it likes it. Under the card is who likes it, and
-// under a comment how many do; pressing either lists them. The feeds behind are
+// report it. Beside the card's heart is who likes it, and beside a comment's how
+// many do; pressing either lists them. The feeds behind are
 // told when comments change, so the card shows the same count there.
 //
 // The server only shows a card, and a comment, to the people who could see it
@@ -70,7 +70,7 @@ import { openProfile } from "../../../features/profile/open"
 import { useColors, useScheme } from "../../../theme"
 import { Avatar } from "../../../ui/Avatar"
 import { BackBar } from "../../../ui/BackBar"
-import { CameraIcon, HeartIcon, SendIcon } from "../../../ui/icons"
+import { CameraIcon, ChevronIcon, HeartIcon, SendIcon } from "../../../ui/icons"
 import { Display, ErrorList, Spinner } from "../../../ui/primitives"
 
 const MINUTE_MS = 60_000
@@ -93,34 +93,58 @@ function ago(at: number): string {
 }
 
 /**
- * The heart beside a comment. Nothing shows for a server that predates comment
- * likes.
+ * Under a comment: the heart, then how many like it, which lists them. Nothing
+ * shows for a server that predates comment likes.
  */
-function CommentLike({
+function CommentLikes({
     comment,
-    onPress
+    onPress,
+    onShowLikers
 }: {
     comment: FeedComment
     onPress: () => void
+    onShowLikers: () => void
 }) {
     const colors = useColors()
     if (comment.likeCount === undefined) return null
     const liked = comment.likedByMe ?? false
     return (
-        <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${liked ? "Unlike" : "Like"} comment, ${likesLabel(comment.likeCount)}`}
-            accessibilityState={{ selected: liked }}
-            hitSlop={10}
-            onPress={onPress}
-            className="w-7 items-center pt-1 active:opacity-60"
-        >
-            <HeartIcon
-                color={liked ? colors.coral : colors.ink3}
-                size={16}
-                filled={liked}
-            />
-        </Pressable>
+        <View className="-mb-1 flex-row items-center">
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={liked ? "Unlike comment" : "Like comment"}
+                accessibilityState={{ selected: liked }}
+                hitSlop={{ top: 8, bottom: 8, left: 12 }}
+                onPress={onPress}
+                className="flex-row items-center gap-1.5 py-1 pr-2 active:opacity-60"
+            >
+                <HeartIcon
+                    color={liked ? colors.coral : colors.ink3}
+                    size={16}
+                    filled={liked}
+                />
+                {comment.likeCount === 0 && (
+                    <Text className="text-[13px] font-medium text-ink-3">
+                        Like
+                    </Text>
+                )}
+            </Pressable>
+            {comment.likeCount > 0 && (
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={likesLabel(comment.likeCount)}
+                    accessibilityHint="Shows who liked this comment"
+                    hitSlop={{ top: 8, bottom: 8, right: 16 }}
+                    onPress={onShowLikers}
+                    className="flex-row items-center gap-1 py-1 active:opacity-60"
+                >
+                    <Text className="text-[13px] font-medium text-ink-2">
+                        {likesLabel(comment.likeCount)}
+                    </Text>
+                    <ChevronIcon color={colors.ink3} size={11} />
+                </Pressable>
+            )}
+        </View>
     )
 }
 
@@ -147,7 +171,7 @@ function CommentRow({
             onLongPress={onMenu}
             accessibilityActions={[{ name: "longpress", label: "More" }]}
             onAccessibilityAction={onMenu}
-            className="flex-row gap-3 py-2.5"
+            className="flex-row gap-3"
         >
             <Pressable
                 accessibilityRole="button"
@@ -189,21 +213,12 @@ function CommentRow({
                         />
                     </View>
                 )}
-                {(comment.likeCount ?? 0) > 0 && (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityHint="Shows who liked this comment"
-                        hitSlop={8}
-                        onPress={onShowLikers}
-                        className="self-start pt-0.5 active:opacity-60"
-                    >
-                        <Text className="text-[12px] font-semibold text-ink-3">
-                            {likesLabel(comment.likeCount!)}
-                        </Text>
-                    </Pressable>
-                )}
+                <CommentLikes
+                    comment={comment}
+                    onPress={onToggleLike}
+                    onShowLikers={onShowLikers}
+                />
             </View>
-            <CommentLike comment={comment} onPress={onToggleLike} />
         </Pressable>
     )
 }
@@ -457,33 +472,55 @@ export default function PostScreen() {
                     ) : (
                         <>
                             <FeedCard
-                                post={{
-                                    ...post,
-                                    commentCount: comments.length
-                                }}
+                                post={post}
                                 mine={post.actor.userID === user?.userID}
                                 onToggleLike={() => void toggleLike()}
-                                onComment={() => input.current?.focus()}
                                 showComments={false}
+                                likedBy={
+                                    shownLikers && (
+                                        <LikedBy
+                                            people={shownLikers}
+                                            count={post.likeCount}
+                                            meID={user?.userID}
+                                            onPress={() =>
+                                                setShowingLikers({
+                                                    commentID: null
+                                                })
+                                            }
+                                        />
+                                    )
+                                }
                             />
 
-                            {shownLikers && post.likeCount > 0 && (
-                                <LikedBy
-                                    people={shownLikers}
-                                    count={post.likeCount}
-                                    meID={user?.userID}
-                                    onPress={() =>
-                                        setShowingLikers({ commentID: null })
-                                    }
-                                />
-                            )}
-
                             {comments.length === 0 ? (
-                                <Text className="px-1 text-center text-[14px] text-ink-3">
-                                    No comments yet. Say something nice.
-                                </Text>
+                                <View className="items-center gap-1 pt-6">
+                                    <Text className="text-[16px] font-semibold text-ink">
+                                        No comments yet
+                                    </Text>
+                                    <Text className="text-[14px] text-ink-3">
+                                        Say something nice.
+                                    </Text>
+                                </View>
                             ) : (
-                                <View className="px-1">
+                                <View className="gap-5 px-1 pt-1">
+                                    <View
+                                        accessible
+                                        accessibilityRole="header"
+                                        accessibilityLabel={`Comments, ${comments.length}`}
+                                        className="flex-row items-baseline gap-2"
+                                    >
+                                        <Text className="text-[18px] font-bold tracking-tight text-ink">
+                                            Comments
+                                        </Text>
+                                        <Text
+                                            style={{
+                                                fontVariant: ["tabular-nums"]
+                                            }}
+                                            className="text-[15px] font-semibold text-ink-3"
+                                        >
+                                            {comments.length}
+                                        </Text>
+                                    </View>
                                     {comments.map((c) => (
                                         <CommentRow
                                             key={c.id}
@@ -519,7 +556,11 @@ export default function PostScreen() {
                                                                     o.id !==
                                                                     c.id
                                                             )
-                                                        )
+                                                        ),
+                                                    () =>
+                                                        setShowingLikers({
+                                                            commentID: c.id
+                                                        })
                                                 )
                                             }
                                         />

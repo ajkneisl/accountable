@@ -1,7 +1,8 @@
 // Where the user stands in each of their competitions, for the Competitions
-// tab's rows (this week) and the Monday recap sheet (last week). The list
-// endpoint only has names, so this loads each competition's members and week and
-// ranks them the way its Weekly page does.
+// tab's rows (this week) and the sheets notifications open: the daily standings
+// (this week) and the Monday recap (last week). The list endpoint only has
+// names, so this loads each competition's members and week and ranks them the
+// way its Weekly page does.
 
 import { useEffect, useState } from "react"
 import {

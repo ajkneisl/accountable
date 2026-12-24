@@ -160,6 +160,12 @@ suspend fun streakRisk(userID: UUID, now: Long): Push? {
 private const val RECAP_PATH = "/recap"
 
 /**
+ * The same sheet for this week so far, which the standings open. Its own route rather than a
+ * parameter on the recap's, which app versions without it would ignore and show last week.
+ */
+private const val STANDINGS_PATH = "/standings"
+
+/**
  * Where [userID] finished last week across their competitions that have goals and someone to
  * compete against, as one push that opens the app's rankings sheet; null if there are none. With a
  * single competition it says how that one went; with more it sums up each. Members are ranked as
@@ -211,9 +217,9 @@ suspend fun competitionRecap(userID: UUID, now: Long): Push? {
 
 /**
  * Where [userID] stands so far this week across their competitions that have goals and someone to
- * compete against, as one push; null if there are none. With a single competition it opens that
- * competition; with more it sums up each and opens the competitions tab. Ranked as on the board: by
- * goals on pace, then streak.
+ * compete against, as one push that opens the app's rankings sheet; null if there are none. With a
+ * single competition it says how that one is going; with more it sums up each. Ranked as on the
+ * board: by goals on pace, then streak.
  */
 suspend fun competitionStandings(userID: UUID, now: Long): Push? {
     val weekday = Instant.ofEpochMilli(now).atZone(zoneOf(userID)).dayOfWeek.value - 1
@@ -239,7 +245,12 @@ suspend fun competitionStandings(userID: UUID, now: Long): Push? {
                     "You're ${ordinal(rank)} of $size, $pace. " +
                         "${leader.username} leads with ${leader.hits}."
             }
-        return competitionPush(competition, body)
+        return Push(
+            competition.name,
+            body,
+            path = STANDINGS_PATH,
+            thread = "competition-${competition.id}",
+        )
     }
     if (standings.isEmpty()) return null
 
@@ -255,7 +266,7 @@ suspend fun competitionStandings(userID: UUID, now: Long): Push? {
                         "(${leader.username} leads with ${leader.hits})."
             }
         }
-    return Push("Competition standings", body, path = "/competitions", thread = "competition-standings")
+    return Push("Competition standings", body, path = STANDINGS_PATH, thread = "competition-standings")
 }
 
 /**
@@ -412,14 +423,6 @@ suspend fun screenTimeUrgentFrom(userID: UUID, now: Long): Long? {
     // A weekly limit's other days are already spent, so less of today is left before it's close.
     return limits.minOf { (it.goal.target - it.margin - (it.used - today)).coerceAtLeast(0) }
 }
-
-private fun competitionPush(competition: Competition, body: String) =
-    Push(
-        competition.name,
-        body,
-        path = "/competition/${competition.id}",
-        thread = "competition-${competition.id}",
-    )
 
 private data class Standing(val username: String, val isMe: Boolean, val hits: Int, val streak: Int) {
     fun beats(other: Standing) = hits > other.hits || (hits == other.hits && streak > other.streak)
